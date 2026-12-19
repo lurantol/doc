@@ -1,0 +1,67 @@
+const { once } = require('node:events');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+async function startFixture(t, snapshots = {}) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'overlay-test-'));
+  let server;
+  t.after(async () => {
+    if (server?.listening) await new Promise(resolve => server.close(resolve));
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+
+  const root = path.join(__dirname, '..');
+  fs.copyFileSync(path.join(root, 'server.js'), path.join(directory, 'server.js'));
+  fs.cpSync(path.join(root, 'public'), path.join(directory, 'public'), { recursive: true });
+  const modules = path.dirname(path.dirname(require.resolve('express/package.json')));
+  fs.symlinkSync(modules, path.join(directory, 'node_modules'), 'junction');
+  fs.mkdirSync(path.join(directory, 'data'));
+
+  const data = {
+    'contests': [
+      { id: 'novice', name: 'Novice Finals', type: 'finals' },
+      { id: 'open', name: 'Open Finals', type: 'finals' },
+      { id: 'rounds', name: 'Prelims', type: 'rounds' }
+    ],
+    'participants': [
+      { number: 101, fullName: 'Ada Test', role: 'lead' },
+      { number: 102, fullName: 'Bea Test', role: 'follow' },
+      { number: 103, fullName: 'Cy Test', role: 'lead' },
+      { number: 104, fullName: 'Dee Test', role: 'follow' }
+    ],
+    'contest-participants': { novice: [101, 102], open: [103, 104] },
+    'specials': [{ id: 'show', name: 'Showcase', items: ['Demo Crew'] }],
+    'operator-settings': { obsHost: '127.0.0.1', obsPort: 1, autoRefreshScreenshots: false },
+    ...snapshots
+  };
+  for (const [name, value] of Object.entries(data)) {
+    fs.writeFileSync(path.join(directory, 'data', name + '.json'), JSON.stringify(value));
+  }
+
+  server = require(path.join(directory, 'server.js')).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const url = `http://127.0.0.1:${server.address().port}`;
+  // Point optional OBS calls back at the fixture's HTTP server.
+  await fetch(url + '/api/operator/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...data['operator-settings'], obsPort: server.address().port })
+  });
+
+  return {
+    url,
+    text: name => fs.readFileSync(path.join(directory, 'out', name + '.txt'), 'utf8'),
+    get: async endpoint => (await fetch(url + '/api/' + endpoint)).json(),
+    post: async (endpoint, payload = {}) => {
+      const response = await fetch(url + '/api/' + endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      return { status: response.status, ...(await response.json()) };
+    }
+  };
+}
+
+module.exports = { startFixture };

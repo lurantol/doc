@@ -43,7 +43,9 @@
 
   let settings = null;
   let lastApplyId = null;
-  let last = { title: null, leader: null, follower: null, withoutPair: false, hidden: false };
+  let reading = false;
+  const last = { title: null, leader: null, follower: null, withoutPair: false };
+  if (mode === 'next') elPair.classList.add('hidden');
 
   function setVisible(el, isVisible) {
     if (!hideEmpty) return;
@@ -107,7 +109,7 @@
 
       // Prevent the preview from showing " — Name" when leader is not set.
       // In that case we render the follower as the single visible name.
-      const effectiveLeader = leaderHas ? leader : (followerHas && !withoutPair ? follower : '');
+      const effectiveLeader = leader || follower;
       const effectiveFollower = leaderHas && followerHas && !withoutPair ? follower : '';
 
       if (elPairLeader) elPairLeader.textContent = effectiveLeader;
@@ -132,8 +134,7 @@
     }
 
     setVisible(elTitle, Boolean(title.trim()));
-    const pairVisible = Boolean((leader && leader.trim()) || (!withoutPair && follower && follower.trim()));
-    setVisible(elPair, pairVisible);
+    if (mode !== 'next') setVisible(elPair, Boolean(leader || follower));
   }
 
   async function loadOverlaySettings() {
@@ -158,6 +159,10 @@
   }
 
   async function tick() {
+    if (reading) return;
+    reading = true;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
     try {
       if (preview) {
         render({
@@ -170,12 +175,18 @@
         return;
       }
 
-      const res = await fetch('/api/overlay-state', { cache: 'no-store' });
+      const res = await fetch(mode === 'next' ? '/api/state' : '/api/overlay-state', {
+        cache: 'no-store', signal: controller.signal
+      });
       if (!res.ok) return;
       const state = await res.json();
       if (!state || typeof state !== 'object') return;
 
-      // Only rerender when applyId changes OR if something drifted
+      if (mode === 'next') {
+        render({ title: state.nextTitle });
+        return;
+      }
+
       const applyId = Number(state.applyId || 0);
       if (lastApplyId === null || applyId !== lastApplyId) {
         render(state);
@@ -183,6 +194,9 @@
       }
     } catch {
       // ignore temporary network errors
+    } finally {
+      clearTimeout(timeout);
+      reading = false;
     }
   }
 

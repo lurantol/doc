@@ -4,7 +4,9 @@
   "description": "Web tool to control OBS text overlays for dance competitions (finals/rounds/next) + CSV/XLSX import with column mapping",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test test/overlay.test.js",
+    "test:browser": "node --test test/operator.browser.test.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

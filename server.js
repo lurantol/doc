@@ -419,19 +419,23 @@ function initData() {
   // Overlay state + history + presets
   const loadedState = loadJson(overlayStatePath, overlayState);
   overlayState = normalizeOverlayState(loadedState);
-  saveJson(overlayStatePath, overlayState);
 
   const loadedHistory = loadJson(historyPath, { items: [], index: -1 });
-  history = Array.isArray(loadedHistory.items) ? loadedHistory.items : [];
-  historyIndex = Number.isFinite(loadedHistory.index) ? loadedHistory.index : -1;
+  history = Array.isArray(loadedHistory?.items) ? loadedHistory.items : [];
+  // Older versions restored the revision from history on undo.
+  overlayState.applyId = history.reduce(
+    (latest, snapshot) => Math.max(latest, overlayRevision(snapshot?.applyId)),
+    overlayState.applyId
+  );
+  saveJson(overlayStatePath, overlayState);
+  historyIndex = Number.isInteger(loadedHistory?.index) ? loadedHistory.index : -1;
   if (historyIndex < -1) historyIndex = -1;
   if (historyIndex >= history.length) historyIndex = history.length - 1;
-  saveJson(historyPath, { items: history, index: historyIndex });
   if (!history.length) {
     history = [overlayState];
     historyIndex = 0;
-    saveJson(historyPath, { items: history, index: historyIndex });
   }
+  saveJson(historyPath, { items: history, index: historyIndex });
 
   // Custom fonts
   if (!fs.existsSync(fontsDir)) fs.mkdirSync(fontsDir, { recursive: true });
@@ -486,9 +490,14 @@ function normalizeOverlaySettings(input) {
   };
 }
 
+function overlayRevision(value) {
+  const revision = Number(value);
+  return Number.isSafeInteger(revision) && revision >= 0 ? revision : 0;
+}
+
 function normalizeOverlayState(input) {
   const s = (input && typeof input === "object") ? input : {};
-  const applyId = clampInt(s.applyId ?? overlayState.applyId ?? 0, 0, 1000000000, 0);
+  const applyId = overlayRevision(s.applyId);
   const mode = (s.mode === "next") ? "next" : "current";
   const divisionId = String(s.divisionId ?? "").trim();
   const title = String(s.title ?? "").trim();
@@ -496,35 +505,35 @@ function normalizeOverlayState(input) {
   const follower = String(s.follower ?? "").trim();
   const withoutPair = Boolean(s.withoutPair);
   const hidden = Boolean(s.hidden);
-  return { applyId, mode, divisionId, title, leader, follower, withoutPair, hidden };
+  const state = { applyId, mode, divisionId, title, leader, follower, withoutPair, hidden };
+  // Legacy snapshots have names only. Keep them readable without inventing bib numbers.
+  for (const key of ['leaderNumber', 'followerNumber']) {
+    if (Object.hasOwn(s, key)) state[key] = Number.isFinite(s[key]) ? s[key] : null;
+  }
+  return state;
 }
 
-function pushHistorySnapshot(snapshot) {
-  const s = normalizeOverlayState(snapshot);
-  // Drop redo tail
-  if (historyIndex < history.length - 1) {
-    history = history.slice(0, historyIndex + 1);
-  }
-  history.push(s);
-  if (history.length > 200) {
-    history = history.slice(history.length - 200);
-  }
-  historyIndex = history.length - 1;
-  saveJson(historyPath, { items: history, index: historyIndex });
+function persistOverlayPublication(state, items, index) {
+  writeFile(currentTitleFile, state.hidden ? '' : state.title);
+  writeFile(currentPairFile, state.hidden ? '' : buildPairText(state.leader, state.follower, state.withoutPair));
+  saveJson(overlayStatePath, state);
+  saveJson(historyPath, { items, index });
+  overlayState = state;
+  history = items;
+  historyIndex = index;
 }
 
 function setOverlayStateAndApply(nextState) {
-  const prev = overlayState;
-  const s = normalizeOverlayState({ ...prev, ...nextState });
-  s.applyId = (prev.applyId || 0) + 1;
-  overlayState = s;
-  saveJson(overlayStatePath, overlayState);
-  pushHistorySnapshot(overlayState);
+  const state = normalizeOverlayState({ ...overlayState, ...nextState, applyId: overlayState.applyId + 1 });
+  const items = [...history.slice(0, historyIndex + 1), state].slice(-200);
+  persistOverlayPublication(state, items, items.length - 1);
+}
 
-  // Keep legacy text files for compatibility
-  writeFile(currentTitleFile, overlayState.hidden ? "" : overlayState.title);
-  const pairText = overlayState.hidden ? "" : buildPairText(overlayState.leader, overlayState.follower, overlayState.withoutPair);
-  writeFile(currentPairFile, pairText);
+function restoreOverlayHistory(index) {
+  if (index < 0 || index >= history.length) return false;
+  const state = normalizeOverlayState({ ...history[index], applyId: overlayState.applyId + 1 });
+  persistOverlayPublication(state, history, index);
+  return true;
 }
 
 function buildPairText(leader, follower, withoutPair) {
@@ -624,10 +633,6 @@ function normalizeRole(role, number) {
   return 'unknown';
 }
 
-function findParticipant(number) {
-  return participants.find(p => p.number === number);
-}
-
 function getParticipantsForContest(contestId) {
   const allowed = contestParticipants[contestId];
   // Contest participants subset behavior:
@@ -644,6 +649,64 @@ function getParticipantsForContest(contestId) {
 
 function contestById(id) {
   return contests.find(c => c.id === id);
+}
+
+function publishFinal({ divisionId, action, leaderNumber, followerNumber, withoutPair }) {
+  const contest = contestById(divisionId);
+  if (!contest || contest.type !== 'finals') return 'Выберите действующий финал.';
+
+  const title = buildTitle(contest.name, null, false);
+  const roster = getParticipantsForContest(divisionId);
+  const sameFinal = overlayState.divisionId === divisionId && overlayState.title === title;
+  const findDraft = (number) => {
+    if (number == null || number === '') return null;
+    if (typeof number !== 'number' && (typeof number !== 'string' || !number.trim())) return undefined;
+    return roster.find(p => p.number === Number(number));
+  };
+  const findPublished = (slot) => {
+    if (!sameFinal || !overlayState[slot]) return null;
+    if (slot === 'follower' && overlayState.withoutPair && overlayState.leader) return null;
+    const numberKey = slot + 'Number';
+    const matches = roster.filter(p => p.fullName === overlayState[slot]);
+    // Legacy state can only identify a participant by an unambiguous name in this final.
+    return Object.hasOwn(overlayState, numberKey)
+      ? matches.find(p => p.number === overlayState[numberKey])
+      : (matches.length === 1 ? matches[0] : null);
+  };
+
+  let leader = null;
+  let follower = null;
+  switch (action) {
+    case 'clearPair': // Legacy explicit publication of the final title.
+    case 'setTitle':
+      break;
+    case 'setLeader':
+      leader = findDraft(leaderNumber);
+      if (!leader) return 'Выберите лидера из состава этого финала.';
+      if (!withoutPair) follower = findPublished('follower');
+      break;
+    case 'setFollower':
+      follower = findDraft(followerNumber);
+      if (!follower) return 'Выберите фолловера из состава этого финала.';
+      if (!withoutPair) leader = findPublished('leader');
+      break;
+    case 'setBoth':
+      leader = findDraft(leaderNumber);
+      follower = findDraft(followerNumber);
+      if (leader === undefined || follower === undefined) return 'Участники должны входить в состав этого финала.';
+      if (!leader && !follower) return 'Выберите участника или опубликуйте только заголовок.';
+      if (withoutPair && leader) follower = null;
+      break;
+    default:
+      return 'Неизвестная команда публикации.';
+  }
+
+  setOverlayStateAndApply({
+    mode: 'current', divisionId, title, withoutPair: Boolean(withoutPair && (leader || follower)),
+    leader: leader?.fullName ?? '', leaderNumber: leader?.number ?? null,
+    follower: follower?.fullName ?? '', followerNumber: follower?.number ?? null
+  });
+  return null;
 }
 
 function buildTitle(contestName, heatLabel, isNext) {
@@ -780,36 +843,24 @@ app.get("/api/operator/history", (req, res) => {
 });
 
 app.post("/api/operator/undo", (req, res) => {
-  if (historyIndex <= 0) return res.json({ ok: true, state: overlayState, historyIndex });
-  historyIndex -= 1;
-  overlayState = normalizeOverlayState(history[historyIndex] || overlayState);
-  saveJson(overlayStatePath, overlayState);
-  saveJson(historyPath, { items: history, index: historyIndex });
-  writeFile(currentTitleFile, overlayState.hidden ? "" : overlayState.title);
-  writeFile(currentPairFile, overlayState.hidden ? "" : buildPairText(overlayState.leader, overlayState.follower, overlayState.withoutPair));
-  res.json({ ok: true, state: overlayState, historyIndex });
+  const changed = restoreOverlayHistory(historyIndex - 1);
+  res.json({ ok: true, changed, state: overlayState, historyIndex });
 });
 
 app.post("/api/operator/redo", (req, res) => {
-  if (historyIndex >= history.length - 1) return res.json({ ok: true, state: overlayState, historyIndex });
-  historyIndex += 1;
-  overlayState = normalizeOverlayState(history[historyIndex] || overlayState);
-  saveJson(overlayStatePath, overlayState);
-  saveJson(historyPath, { items: history, index: historyIndex });
-  writeFile(currentTitleFile, overlayState.hidden ? "" : overlayState.title);
-  writeFile(currentPairFile, overlayState.hidden ? "" : buildPairText(overlayState.leader, overlayState.follower, overlayState.withoutPair));
-  res.json({ ok: true, state: overlayState, historyIndex });
+  const changed = restoreOverlayHistory(historyIndex + 1);
+  res.json({ ok: true, changed, state: overlayState, historyIndex });
 });
 
 app.post("/api/operator/clear", (req, res) => {
   // Clear ONLY the current pair. Keep title/division as-is.
-  setOverlayStateAndApply({ leader: "", follower: "", withoutPair: false });
+  setOverlayStateAndApply({ leader: "", follower: "", leaderNumber: null, followerNumber: null, withoutPair: false });
   res.json({ ok: true, state: overlayState });
 });
 
 // Full reset (title + pair). Keep as a separate action to avoid accidental wipes during the stream.
 app.post("/api/operator/reset-all", (req, res) => {
-  setOverlayStateAndApply({ title: "", leader: "", follower: "", divisionId: "", withoutPair: false, hidden: false });
+  setOverlayStateAndApply({ title: "", leader: "", follower: "", leaderNumber: null, followerNumber: null, divisionId: "", withoutPair: false, hidden: false });
   res.json({ ok: true, state: overlayState });
 });
 
@@ -838,26 +889,11 @@ app.get("/api/operator/finals", (req, res) => {
 });
 
 app.post("/api/operator/set", (req, res) => {
-  const action = String(req.body?.action || "setBoth");
-  const divisionId = String(req.body?.divisionId || "").trim();
-  const withoutPair = Boolean(req.body?.withoutPair);
-  const leaderNumber = req.body?.leaderNumber;
-  const followerNumber = req.body?.followerNumber;
-  const leader = Number.isFinite(Number(leaderNumber)) ? (findParticipant(Number(leaderNumber))?.fullName || "") : "";
-  const follower = Number.isFinite(Number(followerNumber)) ? (findParticipant(Number(followerNumber))?.fullName || "") : "";
-  const contest = contestById(divisionId);
-  const title = contest ? contest.name : (overlayState.title || "");
-
-  if (action === "clearPair") {
-    // Keep title (division) but clear only the pair. Apply immediately.
-    setOverlayStateAndApply({ divisionId, title, leader: "", follower: "", withoutPair: false });
-  } else if (action === "setLeader") {
-    setOverlayStateAndApply({ divisionId, title, leader, withoutPair });
-  } else if (action === "setFollower") {
-    setOverlayStateAndApply({ divisionId, title, follower, withoutPair });
-  } else {
-    setOverlayStateAndApply({ divisionId, title, leader, follower, withoutPair });
-  }
+  const { action = 'setBoth', divisionId, leaderNumber, followerNumber, withoutPair } = req.body ?? {};
+  const error = publishFinal({
+    action, divisionId: String(divisionId ?? '').trim(), leaderNumber, followerNumber, withoutPair
+  });
+  if (error) return res.status(400).json({ ok: false, error });
   res.json({ ok: true, state: overlayState });
 });
 
@@ -1107,46 +1143,12 @@ app.delete('/api/specials/:id', (req, res) => {
 
 // APPLY: "В эфире" (Finals)
 app.post('/api/onair/finals', (req, res) => {
-  const { contestId, firstNumber, secondNumber, noPair } = req.body;
-  if (!contestId) return res.status(400).json({ error: 'contestId required' });
-
-  const contest = contestById(contestId);
-  if (!contest) return res.status(400).json({ error: 'invalid contestId' });
-  if (contest.type !== 'finals') return res.status(400).json({ error: 'contest is not finals type' });
-
-  // IMPORTANT:
-  // The Browser Overlay reads /api/overlay-state (not the legacy text files).
-  // Operator mode already updates overlayState via setOverlayStateAndApply().
-  // The main UI must do the same to keep behavior consistent.
-  const title = buildTitle(contest.name, null, false);
-
-  if (Boolean(noPair)) {
-    // Finals with no pair means: show title, hide pair line.
-    setOverlayStateAndApply({
-      mode: 'current',
-      divisionId: contestId,
-      title,
-      leader: '',
-      follower: '',
-      withoutPair: false,
-      hidden: false
-    });
-    return res.json({ ok: true });
-  }
-
-  const a = findParticipant(Number(firstNumber));
-  const b = findParticipant(Number(secondNumber));
-  if (!a || !b) return res.status(400).json({ error: 'invalid participant numbers' });
-
-  setOverlayStateAndApply({
-    mode: 'current',
-    divisionId: contestId,
-    title,
-    leader: a.fullName,
-    follower: b.fullName,
-    withoutPair: false,
-    hidden: false
+  const { contestId, firstNumber, secondNumber, noPair } = req.body ?? {};
+  const error = publishFinal({
+    action: noPair ? 'setTitle' : 'setBoth',
+    divisionId: contestId, leaderNumber: firstNumber, followerNumber: secondNumber
   });
+  if (error) return res.status(400).json({ ok: false, error });
   res.json({ ok: true });
 });
 
@@ -1168,8 +1170,9 @@ app.post('/api/onair/rounds', (req, res) => {
     title,
     leader: '',
     follower: '',
-    withoutPair: false,
-    hidden: false
+    leaderNumber: null,
+    followerNumber: null,
+    withoutPair: false
   });
   res.json({ ok: true });
 });
@@ -1190,8 +1193,9 @@ app.post('/api/onair/special', (req, res) => {
       title,
       leader: '',
       follower: '',
-      withoutPair: false,
-      hidden: false
+      leaderNumber: null,
+      followerNumber: null,
+      withoutPair: false
     });
     return res.json({ ok: true });
   }
@@ -1210,8 +1214,9 @@ app.post('/api/onair/special', (req, res) => {
     title,
     leader: chosen,
     follower: '',
-    withoutPair: true,
-    hidden: false
+    leaderNumber: null,
+    followerNumber: null,
+    withoutPair: true
   });
   res.json({ ok: true });
 });
@@ -1239,6 +1244,8 @@ app.post('/api/reset/onair', (req, res) => {
     title: '',
     leader: '',
     follower: '',
+    leaderNumber: null,
+    followerNumber: null,
     withoutPair: false,
     hidden: false
   });
@@ -1357,16 +1364,20 @@ function getLocalIPv4s() {
   return Array.from(new Set(results));
 }
 
-app.listen(PORT, () => {
-  const ips = getLocalIPv4s();
-  console.log(`Server listening:`);
-  console.log(`- Local: http://127.0.0.1:${PORT}`);
-  console.log(`- Local: http://localhost:${PORT}`);
-  ips.forEach(ip => console.log(`- LAN:   http://${ip}:${PORT}`));
-  console.log('Browser Source URLs:');
-  const baseHosts = ['127.0.0.1', 'localhost', ...ips];
-  baseHosts.forEach(host => {
-    console.log(`- Current: http://${host}:${PORT}/overlay.html?mode=current`);
-    console.log(`- Next:    http://${host}:${PORT}/overlay.html?mode=next`);
+if (require.main === module) {
+  app.listen(PORT, () => {
+    const ips = getLocalIPv4s();
+    console.log(`Server listening:`);
+    console.log(`- Local: http://127.0.0.1:${PORT}`);
+    console.log(`- Local: http://localhost:${PORT}`);
+    ips.forEach(ip => console.log(`- LAN:   http://${ip}:${PORT}`));
+    console.log('Browser Source URLs:');
+    const baseHosts = ['127.0.0.1', 'localhost', ...ips];
+    baseHosts.forEach(host => {
+      console.log(`- Current: http://${host}:${PORT}/overlay.html?mode=current`);
+      console.log(`- Next:    http://${host}:${PORT}/overlay.html?mode=next`);
+    });
   });
-});
+}
+
+module.exports = app;

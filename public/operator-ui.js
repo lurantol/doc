@@ -22,56 +22,6 @@
     });
   });
 
-  // Choose Dancers panel
-  // Historically it was a modal. Now it's inline on the View tab.
-  // We keep ids for backward compatibility with existing JS.
-  const openBtn = $('op-choose');
-  const cancelBtn = $('op-modal-cancel');
-  const modal = $('op-modal-backdrop');
-
-  function openModal() {
-    if (!modal) return;
-    modal.classList.add('open');
-    modal.setAttribute('aria-hidden', 'false');
-  }
-  function closeModal() {
-    if (!modal) return;
-    modal.classList.remove('open');
-    modal.setAttribute('aria-hidden', 'true');
-  }
-  if (openBtn) openBtn.addEventListener('click', async () => {
-    openModal();
-    // Lazy load data each time, but await to avoid "empty lists until you click around".
-    if (leaderListEl) leaderListEl.innerHTML = '<div class="operator-list-empty">loading...</div>';
-    if (followerListEl) followerListEl.innerHTML = '<div class="operator-list-empty">loading...</div>';
-    try { await loadFinals(); } catch {}
-  });
-
-  function resetPick() {
-    selected.withoutPair = false;
-    selected.leaderNumber = null;
-    selected.followerNumber = null;
-    selected.leaderName = '';
-    selected.followerName = '';
-    if (withoutPairEl) withoutPairEl.checked = false;
-    renderLists();
-  }
-
-  if (cancelBtn) cancelBtn.addEventListener('click', () => {
-    // If modal exists - just close it.
-    // If it's inline - cancel = reset selection (does not apply to overlay).
-    if (modal) closeModal();
-    else resetPick();
-  });
-  if (modal) {
-    modal.addEventListener('click', (e) => {
-      if (e.target === modal) closeModal();
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && modal.classList.contains('open')) closeModal();
-    });
-  }
-
   // Elements
   const obsStateEl = $('op-obs-state');
   const obsPillEl = $('op-obs-pill');
@@ -109,9 +59,14 @@
   const btnRedo = $('op-next');
   const btnClear = $('op-clear');
   const btnHide = $('op-hide');
-  const btnApply = $('op-apply');
+  const cancelBtn = $('op-modal-cancel');
+  const btnApplyTitle = $('op-apply-title');
+  const commandStatus = $('op-command-status');
+  const commands = OverlayCommands.createRunner(() => document.querySelectorAll(
+    '.operator-controls-card button, .operator-dancers-card button, .operator-dancers-card select, .operator-dancers-card input'
+  ));
 
-  // Modal elements
+  // Draft controls
   const divisionSelect = $('op-division-select');
   const withoutPairEl = $('op-without-pair');
   const leaderListEl = $('op-leader-list');
@@ -128,8 +83,6 @@
   // Always show overlay text as plain captions (useful even when screenshots are small)
   const programCaptionTitleEl = $('op-program-caption-title');
   const programCaptionPairEl = $('op-program-caption-pair');
-  const previewCaptionTitleEl = $('op-preview-caption-title');
-  const previewCaptionPairEl = $('op-preview-caption-pair');
 
   const historyEl = $('op-history');
 
@@ -150,6 +103,7 @@
   };
 
   let lastOverlayState = null;
+  let overlayRequest = 0;
 
   // OBS scenes hotkeys
   let scenes = [];
@@ -526,117 +480,68 @@
   }
 
   async function refreshOverlayState() {
+    const requestId = ++overlayRequest;
+    let state = null;
     try {
-      lastOverlayState = await apiGet('/api/overlay-state');
-      if (btnHide) {
-        btnHide.textContent = lastOverlayState?.hidden ? 'Show' : 'Hide';
-      }
-      if (currentTitleEl) {
-        currentTitleEl.textContent = (lastOverlayState?.title || '—');
-      }
-
-      const titleText = (lastOverlayState?.title || '—');
-      const withoutPair = Boolean(lastOverlayState?.withoutPair);
-      const leader = (lastOverlayState?.leader || '');
-      const follower = (lastOverlayState?.follower || '');
-      const pairText = withoutPair
-        ? (leader || follower || '—')
-        : ((leader && follower) ? `${leader} — ${follower}` : (leader || follower || '—'));
-
-      if (programCaptionTitleEl) programCaptionTitleEl.textContent = titleText;
-      if (programCaptionPairEl) programCaptionPairEl.textContent = pairText;
-      // Preview caption is informational only; use same overlay-state.
-      if (previewCaptionTitleEl) previewCaptionTitleEl.textContent = titleText;
-      if (previewCaptionPairEl) previewCaptionPairEl.textContent = pairText;
+      state = await OverlayCommands.request('/api/overlay-state');
     } catch {}
+    if (requestId !== overlayRequest) return false;
+    lastOverlayState = state;
+    btnHide.textContent = state?.hidden ? 'Show' : 'Hide';
+    currentTitleEl.textContent = OverlayCommands.currentText(state);
+    programCaptionTitleEl.textContent = state ? (state.hidden ? 'Скрыт' : state.title || 'Пусто') : 'Состояние недоступно';
+    programCaptionPairEl.textContent = !state || state.hidden ? '' : (
+      state.withoutPair ? (state.leader || state.follower) : [state.leader, state.follower].filter(Boolean).join(' — ')
+    );
+    return Boolean(state);
   }
 
-  async function actionCleanPair() {
-    try {
-      await apiPost('/api/operator/set', {
-        action: 'clearPair',
-        divisionId: selected.divisionId,
-        withoutPair: false,
-        leaderNumber: null,
-        followerNumber: null
-      });
-      // keep division selected, but reset local picks
-      if (withoutPairEl) withoutPairEl.checked = false;
-      selected.withoutPair = false;
-      selected.leaderNumber = null;
-      selected.followerNumber = null;
-      selected.leaderName = '';
-      selected.followerName = '';
-      renderLists();
-    } catch {}
-    await refreshHistory();
-    await refreshOverlayState();
+  function overlayCommand(command, success, { payload, onSuccess } = {}) {
+    return commands.run('/api/operator/' + command, {
+      payload, onSuccess, success, status: commandStatus,
+      refresh: async () => {
+        const refreshed = await refreshOverlayState();
+        refreshHistory();
+        return refreshed;
+      }
+    });
   }
 
-  async function actionResetAll() {
-    try { await apiPost('/api/operator/reset-all', {}); } catch {}
-    // keep local selection, but clear local picks
-    if (withoutPairEl) withoutPairEl.checked = false;
+  function resetPick() {
     selected.withoutPair = false;
     selected.leaderNumber = null;
     selected.followerNumber = null;
     selected.leaderName = '';
     selected.followerName = '';
+    withoutPairEl.checked = false;
     renderLists();
-    await refreshHistory();
-    await refreshOverlayState();
   }
 
-  async function actionUndo() {
-    try { await apiPost('/api/operator/undo', {}); } catch {}
-    await refreshHistory();
-    await refreshOverlayState();
-  }
-  async function actionRedo() {
-    try { await apiPost('/api/operator/redo', {}); } catch {}
-    await refreshHistory();
-    await refreshOverlayState();
-  }
-  async function actionClear() {
-    // Clear ONLY the pair on-air (title stays).
-    try { await apiPost('/api/operator/clear', {}); } catch {}
-    if (withoutPairEl) withoutPairEl.checked = false;
-    selected.withoutPair = false;
-    selected.leaderNumber = null;
-    selected.followerNumber = null;
-    selected.leaderName = '';
-    selected.followerName = '';
-    renderLists();
-    await refreshHistory();
-    await refreshOverlayState();
-  }
-  async function actionHideToggle() {
-    try {
-      if (lastOverlayState?.hidden) await apiPost('/api/operator/show', {});
-      else await apiPost('/api/operator/hide', {});
-    } catch {}
-    await refreshHistory();
-    await refreshOverlayState();
+  function actionHideToggle() {
+    if (!lastOverlayState) {
+      commandStatus.textContent = 'Состояние недоступно. Дождитесь обновления.';
+      return;
+    }
+    const show = lastOverlayState.hidden;
+    overlayCommand(show ? 'show' : 'hide', show ? 'Титр показан.' : 'Титр скрыт.');
   }
 
-  async function applySelection(action) {
-    if (!selected.divisionId) return;
-    try {
-      await apiPost('/api/operator/set', {
-        action,
-        divisionId: selected.divisionId,
-        withoutPair: selected.withoutPair,
-        leaderNumber: selected.leaderNumber,
-        followerNumber: selected.followerNumber
-      });
-    } catch {}
-    await refreshHistory();
-    await refreshOverlayState();
+  function applySelection(action) {
+    if (!selected.divisionId) {
+      commandStatus.textContent = 'Выберите финал.';
+      return;
+    }
+    const { divisionId, withoutPair, leaderNumber, followerNumber } = selected;
+    if (action === 'setBoth' && !withoutPair && (leaderNumber === null || followerNumber === null)) {
+      commandStatus.textContent = 'Выберите обоих участников или примените одно имя.';
+      return;
+    }
+    overlayCommand('set', 'Current опубликован.', {
+      payload: { action, divisionId, withoutPair, leaderNumber, followerNumber }
+    });
   }
 
   async function loadFinals() {
-    // NOTE: historically errors were silently swallowed. For operator work during live stream
-    // it's better to surface a minimal hint directly in the modal.
     try {
       const r = await apiGet('/api/operator/finals');
       finals = Array.isArray(r.finals) ? r.finals : [];
@@ -649,9 +554,7 @@
           selected.divisionId = '';
         } else {
           divisionSelect.disabled = false;
-          divisionSelect.innerHTML = finals
-            .map(f => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.name)}</option>`)
-            .join('');
+          divisionSelect.replaceChildren(new Option('Select a final', ''), ...finals.map(f => new Option(f.name, f.id)));
 
           // keep selection if still present
           if (!selected.divisionId || !finals.some(f => f.id === selected.divisionId)) {
@@ -677,7 +580,7 @@
   }
 
   function getCurrentFinal() {
-    return finals.find(f => f.id === selected.divisionId) || finals[0] || null;
+    return finals.find(f => f.id === selected.divisionId) || null;
   }
 
   function renderLists() {
@@ -699,15 +602,14 @@
     }
     return items.map(p => {
       const active = (kind === 'leader')
-        ? (Number(selected.leaderNumber) === Number(p.number))
-        : (Number(selected.followerNumber) === Number(p.number));
+        ? (selected.leaderNumber === p.number)
+        : (selected.followerNumber === p.number);
       return `<button class="operator-list-item ${active ? 'active' : ''}" data-kind="${kind}" data-number="${p.number}" data-name="${escapeHtml(p.fullName)}">${escapeHtml(p.number)}. ${escapeHtml(p.fullName)}</button>`;
     }).join('');
   }
 
   function bindPickHandlers() {
-    const scope = modal || document;
-    const btns = scope.querySelectorAll('.operator-list-item');
+    const btns = document.querySelectorAll('.operator-list-item');
     btns.forEach(b => {
       b.addEventListener('click', () => {
         const kind = b.dataset.kind;
@@ -745,10 +647,7 @@
       selectedPairEl.textContent = title ? `${title}: ${pairText || '—'}` : (pairText || '—');
     }
 
-    // Also show current division title in Controls panel (even outside modal)
-    if (currentTitleEl) {
-      currentTitleEl.textContent = title || (lastOverlayState?.title || '—');
-    }
+    btnApplyBoth.textContent = selected.withoutPair ? 'Apply solo' : 'Apply pair';
   }
 
   function swap() {
@@ -763,44 +662,33 @@
     renderLists();
   }
 
-  // Wire events
-  if (divisionSelect) {
-    divisionSelect.addEventListener('change', () => {
-      selected.divisionId = divisionSelect.value;
-      // reset picks if not present in new list
-      selected.leaderNumber = null; selected.followerNumber = null;
-      selected.leaderName = ''; selected.followerName = '';
-      if (withoutPairEl) withoutPairEl.checked = false;
-      selected.withoutPair = false;
-      renderLists();
-      // Variant A: when division changes, apply the division title immediately and clear the pair.
-      // This makes the division "hang" on-air while pairs rotate underneath.
-      apiPost('/api/operator/set', {
-        action: 'clearPair',
-        divisionId: selected.divisionId,
-        withoutPair: false,
-        leaderNumber: null,
-        followerNumber: null
-      }).then(() => {
-        refreshHistory();
-        refreshOverlayState();
-      }).catch(() => {});
-    });
-  }
-  if (withoutPairEl) withoutPairEl.addEventListener('change', updateSelectedText);
+  // Draft changes are local. Only the explicit command buttons publish.
+  divisionSelect.addEventListener('change', () => {
+    selected.divisionId = divisionSelect.value;
+    resetPick();
+  });
+  withoutPairEl.addEventListener('change', updateSelectedText);
+  btnSwap.addEventListener('click', swap);
+  cancelBtn.addEventListener('click', () => {
+    selected.divisionId = '';
+    divisionSelect.value = '';
+    resetPick();
+    commandStatus.textContent = 'Черновик сброшен.';
+  });
 
-  if (btnSwap) btnSwap.addEventListener('click', swap);
-  if (btnCleanPair) btnCleanPair.addEventListener('click', actionResetAll);
+  btnCleanPair.addEventListener('click', () => overlayCommand('reset-all', 'Current очищен.'));
+  btnApplyLeader.addEventListener('click', () => applySelection('setLeader'));
+  btnApplyFollower.addEventListener('click', () => applySelection('setFollower'));
+  btnApplyBoth.addEventListener('click', () => applySelection('setBoth'));
+  btnApplyTitle.addEventListener('click', () => applySelection('setTitle'));
 
-  if (btnApplyLeader) btnApplyLeader.addEventListener('click', () => applySelection('setLeader'));
-  if (btnApplyFollower) btnApplyFollower.addEventListener('click', () => applySelection('setFollower'));
-  if (btnApplyBoth) btnApplyBoth.addEventListener('click', () => applySelection('setBoth'));
-
-  if (btnUndo) btnUndo.addEventListener('click', actionUndo);
-  if (btnRedo) btnRedo.addEventListener('click', actionRedo);
-  if (btnClear) btnClear.addEventListener('click', actionClear);
-  if (btnHide) btnHide.addEventListener('click', actionHideToggle);
-  if (btnApply) btnApply.addEventListener('click', () => applySelection('setBoth'));
+  btnUndo.addEventListener('click', () => overlayCommand('undo', 'Изменение отменено.'));
+  btnRedo.addEventListener('click', () => overlayCommand('redo', 'Изменение повторено.'));
+  btnClear.addEventListener('click', () => {
+    const clearDraft = selected.divisionId === lastOverlayState?.divisionId;
+    overlayCommand('clear', 'Пара очищена.', { onSuccess: clearDraft ? resetPick : undefined });
+  });
+  btnHide.addEventListener('click', actionHideToggle);
 
   if (testBtn) testBtn.addEventListener('click', testConnection);
   if (saveBtn) saveBtn.addEventListener('click', saveSettings);
@@ -808,14 +696,14 @@
 
   // init
   loadSettings().finally(() => {
-    // Preload finals so division list is ready even before opening the modal.
+    // Load the list of finals for the draft controls.
     loadFinals();
     refreshStatus();
     setInterval(refreshStatus, 2000);
     refreshHistory();
     refreshOverlayState();
     setInterval(refreshHistory, 1500);
-    setInterval(refreshOverlayState, 1500);
+    setInterval(() => { if (!commands.pending) refreshOverlayState(); }, 1500);
 
     // Scenes hotkeys (only visible in Studio Mode)
     loadScenes();

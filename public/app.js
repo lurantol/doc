@@ -77,6 +77,9 @@ let finalsContests = [];
 let roundsContests = [];
 let roundButtons = [];
 let participants = [];
+let loadedFinal = '';
+let finalsRequest = 0;
+let loadedSpecial = '';
 
 // "HEAT" is the correct term for rounds in competitions (not "HEAT")
 let roundsSelectedHeat = null;
@@ -256,7 +259,8 @@ async function loadRoundButtons() {
 async function loadParticipantsForContest(contestId) {
   const url = contestId ? `/api/participants?contestId=${encodeURIComponent(contestId)}` : '/api/participants';
   const res = await fetch(apiBase + url, { cache: 'no-store' });
-  participants = await res.json();
+  if (!res.ok) throw new Error('Не удалось загрузить состав.');
+  return await res.json();
 }
 
 function renderRoundButtons(targetDiv, onSelect, selectedValue) {
@@ -279,10 +283,10 @@ function updateFinalsPreview() {
     finalsPreview.textContent = `${c.name}`;
     return;
   }
-  const a = participants.find(p => p.number === Number(finalsFirst.value));
-  const b = participants.find(p => p.number === Number(finalsSecond.value));
-  finalsPreview.textContent = (a && b) ? `${c.name}
-${a.fullName} — ${b.fullName}` : `${c.name}`;
+  const names = [finalsFirst, finalsSecond].map(select =>
+    participants.find(p => String(p.number) === select.value)?.fullName
+  ).filter(Boolean);
+  finalsPreview.textContent = [c.name, names.join(' — ')].filter(Boolean).join('\n');
 }
 
 function updateRoundsPreview() {
@@ -304,6 +308,7 @@ function updateNextPreview() {
 function specialById(id) { return specialsAll.find(x => x.id === id); }
 
 function fillSpecialSelect() {
+  const current = specialSelect.value;
   specialSelect.innerHTML = '';
   specialsAll.forEach(s => {
     const opt = document.createElement('option');
@@ -311,6 +316,7 @@ function fillSpecialSelect() {
     opt.textContent = s.name;
     specialSelect.appendChild(opt);
   });
+  if (specialsAll.some(s => s.id === current)) specialSelect.value = current;
 }
 
 function fillSpecialItemSelect(items) {
@@ -384,58 +390,79 @@ if (copyNextUrlBtn) {
   });
 }
 
-/** Live: Finals */
-async function refreshFinals() {
-  fillSelect(finalsContestSelect, finalsContests);
-  if (finalsContests.length === 0) {
-    setText('finals-status', 'Нет номинаций типа "Финалы". Добавь через Админ.');
-    finalsFirst.innerHTML = ''; finalsSecond.innerHTML = '';
-    return;
+/** Live publishing */
+const commands = OverlayCommands.createRunner(() => document.querySelectorAll('#tab-live [data-overlay-command]'));
+const publishedRequest = { current: 0, next: 0 };
+
+async function refreshPublished(channel) {
+  const requestId = ++publishedRequest[channel];
+  const endpoint = channel === 'next' ? '/api/state' : '/api/overlay-state';
+  const display = document.getElementById('published-' + channel);
+  try {
+    const state = await OverlayCommands.request(endpoint);
+    if (requestId === publishedRequest[channel]) {
+      display.textContent = channel === 'next' ? (state.nextTitle || 'Пусто') : OverlayCommands.currentText(state);
+    }
+    return true;
+  } catch {
+    if (requestId === publishedRequest[channel]) display.textContent = 'Состояние недоступно';
+    return false;
   }
-  const contestId = finalsContestSelect.value || finalsContests[0].id;
-  finalsContestSelect.value = contestId;
-
-  await loadParticipantsForContest(contestId);
-
-  if (!Array.isArray(participants) || participants.length === 0) {
-    finalsFirst.innerHTML = '';
-    finalsSecond.innerHTML = '';
-    finalsPreview.textContent = '';
-    setText('finals-status', 'В этом конкурсе пока не выбраны участники (Админ → Настройки конкурса).');
-    return;
-  }
-
-  finalsFirst.innerHTML = '';
-  finalsSecond.innerHTML = '';
-  participants.forEach(p => {
-    const opt1 = document.createElement('option'); opt1.value = p.number; opt1.textContent = fullLabel(p);
-    const opt2 = document.createElement('option'); opt2.value = p.number; opt2.textContent = fullLabel(p);
-    finalsFirst.appendChild(opt1); finalsSecond.appendChild(opt2);
-  });
-
-  if (participants.length > 1) { finalsFirst.selectedIndex = 0; finalsSecond.selectedIndex = 1; }
-  updateFinalsPreview();
-  setText('finals-status', 'Готово');
 }
 
-document.getElementById('finals-apply').addEventListener('click', async () => {
+function bindPublication(buttonId, section, endpoint, payload, success) {
+  const button = document.getElementById(buttonId);
+  button.dataset.overlayCommand = '';
+  button.addEventListener('click', () => commands.run(endpoint, {
+    payload: payload?.(),
+    success,
+    status: document.getElementById(section + '-status'),
+    refresh: () => refreshPublished(section === 'next' ? 'next' : 'current')
+  }));
+}
+
+/** Live: Finals */
+async function refreshFinals() {
+  const requestId = ++finalsRequest;
+  fillSelect(finalsContestSelect, finalsContests);
   const contestId = finalsContestSelect.value;
-  const firstNumber = Number(finalsFirst.value);
-  const secondNumber = Number(finalsSecond.value);
-  setText('finals-status', 'Применение...');
-  try {
-    const res = await fetch(apiBase + '/api/onair/finals', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contestId, firstNumber, secondNumber, noPair: !!(finalsNoPair && finalsNoPair.checked) })
-    });
-    const data = await res.json();
-    if (!res.ok) { setText('finals-status', 'Ошибка: ' + (data.error || 'unknown')); return; }
-    setText('finals-status', 'В эфире обновлено');
-  } catch {
-    setText('finals-status', 'Ошибка связи с сервером');
+  const sameFinal = contestId === loadedFinal;
+  if (!sameFinal) {
+    loadedFinal = '';
+    participants = [];
+    finalsFirst.replaceChildren();
+    finalsSecond.replaceChildren();
+    finalsNoPair.checked = false;
+    updateFinalsPreview();
   }
-});
+  if (!contestId) {
+    setText('finals-status', 'Нет номинаций типа «Финалы».');
+    return;
+  }
+
+  try {
+    const roster = await loadParticipantsForContest(contestId);
+    if (requestId !== finalsRequest) return;
+    participants = roster;
+    loadedFinal = contestId;
+    for (const select of [finalsFirst, finalsSecond]) {
+      const current = select.value;
+      select.replaceChildren(new Option('—', ''), ...roster.map(p => new Option(fullLabel(p), p.number)));
+      if (roster.some(p => String(p.number) === current)) select.value = current;
+    }
+    updateFinalsPreview();
+    if (!sameFinal) setText('finals-status', roster.length ? '' : 'Состав пуст. Можно опубликовать только заголовок.');
+  } catch {
+    if (requestId === finalsRequest) setText('finals-status', 'Не удалось загрузить состав.');
+  }
+}
+
+bindPublication('finals-apply', 'finals', '/api/onair/finals', () => ({
+  contestId: finalsContestSelect.value,
+  firstNumber: finalsFirst.value || null,
+  secondNumber: finalsSecond.value || null,
+  noPair: finalsNoPair.checked
+}), 'Current опубликован.');
 
 finalsContestSelect.addEventListener('change', refreshFinals);
 finalsFirst.addEventListener('change', updateFinalsPreview);
@@ -461,27 +488,16 @@ async function refreshRounds() {
   renderRoundButtons(roundButtonsDiv, onSelect, roundsSelectedHeat);
 
   updateRoundsPreview();
-  setText('rounds-status', 'Готово');
 }
 
-document.getElementById('rounds-apply').addEventListener('click', async () => {
-  const contestId = roundsContestSelect.value;
-  setText('rounds-status', 'Применение...');
-  try {
-    const res = await fetch(apiBase + '/api/onair/rounds', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contestId, heatLabel: roundsSelectedHeat })
-    });
-    const data = await res.json();
-    if (!res.ok) { setText('rounds-status', 'Ошибка: ' + (data.error || 'unknown')); return; }
-    setText('rounds-status', 'В эфире обновлено (пара очищена)');
-  } catch {
-    setText('rounds-status', 'Ошибка связи с сервером');
-  }
-});
+bindPublication('rounds-apply', 'rounds', '/api/onair/rounds', () => ({
+  contestId: roundsContestSelect.value, heatLabel: roundsSelectedHeat
+}), 'Отбор опубликован.');
 
-roundsContestSelect.addEventListener('change', refreshRounds);
+roundsContestSelect.addEventListener('change', () => {
+  roundsSelectedHeat = null;
+  refreshRounds();
+});
 
 if (roundsClearHeatBtn) {
   roundsClearHeatBtn.addEventListener('click', () => {
@@ -510,7 +526,6 @@ async function refreshNext() {
   renderRoundButtons(nextRoundButtonsDiv, onSelect, nextSelectedHeat);
 
   updateNextPreview();
-  setText('next-status', 'Готово');
 }
 
 /** Live: Special */
@@ -526,10 +541,11 @@ async function refreshSpecial() {
   specialSelect.value = specialId;
   const s = specialById(specialId);
   const list = (s && Array.isArray(s.items)) ? s.items : [];
+  const previous = specialItemSelect.selectedOptions[0]?.textContent;
   fillSpecialItemSelect(list);
-  if (specialItemSelect && specialItemSelect.options.length > 0) specialItemSelect.selectedIndex = 0;
+  if (loadedSpecial === specialId && list.includes(previous)) specialItemSelect.value = String(list.indexOf(previous));
+  loadedSpecial = specialId;
   updateSpecialPreview();
-  setText('special-status', 'Готово');
 }
 
 specialSelect.addEventListener('change', refreshSpecial);
@@ -539,28 +555,16 @@ if (specialItemSelect) {
 if (specialNoPair) specialNoPair.addEventListener('change', updateSpecialPreview);
 }
 
-document.getElementById('special-apply').addEventListener('click', async () => {
-  const specialId = specialSelect.value;
-  const selectedIdx = specialItemSelect ? Number(specialItemSelect.value) : 0;
-  setText('special-status', 'Применение...');
-  try {
-    const s = specialById(specialId);
-    const list = (s && Array.isArray(s.items)) ? s.items : [];
-    const itemText = Number.isFinite(selectedIdx) ? (list[selectedIdx] || '') : '';
-    const res = await fetch(apiBase + '/api/onair/special', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ specialId, itemText, noPair: !!(specialNoPair && specialNoPair.checked) })
-    });
-    const data = await res.json();
-    if (!res.ok) { setText('special-status', 'Ошибка: ' + (data.error || 'unknown')); return; }
-    setText('special-status', 'В эфире обновлено');
-  } catch {
-    setText('special-status', 'Ошибка связи с сервером');
-  }
-});
+bindPublication('special-apply', 'special', '/api/onair/special', () => ({
+  specialId: specialSelect.value,
+  itemText: specialItemSelect.selectedOptions[0]?.textContent || '',
+  noPair: specialNoPair.checked
+}), 'Special опубликован.');
 
-nextContestSelect.addEventListener('change', refreshNext);
+nextContestSelect.addEventListener('change', () => {
+  nextSelectedHeat = null;
+  refreshNext();
+});
 
 if (nextClearHeatBtn) {
   nextClearHeatBtn.addEventListener('click', () => {
@@ -569,48 +573,25 @@ if (nextClearHeatBtn) {
   });
 }
 
-document.getElementById('next-apply').addEventListener('click', async () => {
+bindPublication('next-apply', 'next', '/api/next', () => {
   const contestId = nextContestSelect.value;
-  const c = contestById(contestId, contestsAll);
-  const heatLabel = (c && c.type === 'rounds') ? nextSelectedHeat : null;
-  setText('next-status', 'Применение...');
-  try {
-    const res = await fetch(apiBase + '/api/next', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contestId, heatLabel })
-    });
-    const data = await res.json();
-    if (!res.ok) { setText('next-status', 'Ошибка: ' + (data.error || 'unknown')); return; }
-    setText('next-status', 'NEXT обновлён');
-  } catch {
-    setText('next-status', 'Ошибка связи с сервером');
-  }
-});
+  const heatLabel = contestById(contestId, contestsAll)?.type === 'rounds' ? nextSelectedHeat : null;
+  return { contestId, heatLabel };
+}, 'NEXT опубликован.');
 
-/** Resets */
-async function resetOnAir() {
-  try {
-    const res = await fetch(apiBase + '/api/reset/onair', { method: 'POST' });
-    const data = await res.json();
-    if (!res.ok) return;
-    setText('finals-status', 'Эфир сброшен');
-    setText('rounds-status', 'Эфир сброшен');
-    setText('special-status', 'Эфир сброшен');
-  } catch {}
+bindPublication('onair-reset', 'finals', '/api/reset/onair', null, 'Current очищен.');
+bindPublication('onair-reset-2', 'rounds', '/api/reset/onair', null, 'Current очищен.');
+bindPublication('onair-reset-3', 'special', '/api/reset/onair', null, 'Current очищен.');
+bindPublication('next-reset', 'next', '/api/reset/next', null, 'NEXT очищен.');
+
+function refreshLivePublication() {
+  if (!commands.pending && document.getElementById('tab-live').classList.contains('active')) {
+    refreshPublished('current');
+    refreshPublished('next');
+  }
 }
-async function resetNext() {
-  try {
-    const res = await fetch(apiBase + '/api/reset/next', { method: 'POST' });
-    const data = await res.json();
-    if (!res.ok) return;
-    setText('next-status', 'NEXT сброшен');
-  } catch {}
-}
-document.getElementById('onair-reset').addEventListener('click', resetOnAir);
-document.getElementById('onair-reset-2').addEventListener('click', resetOnAir);
-document.getElementById('onair-reset-3').addEventListener('click', resetOnAir);
-document.getElementById('next-reset').addEventListener('click', resetNext);
+refreshLivePublication();
+setInterval(refreshLivePublication, 1500);
 
 /** Setup (contest participants subset) */
 async function loadAllParticipantsForSetup() {

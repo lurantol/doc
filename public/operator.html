@@ -30,7 +30,7 @@
         <!-- Row 1: ON AIR | PREVIEW | SCENES -->
         <div class="operator-card operator-preview-card op-area-program" id="op-program-card">
           <div class="operator-card-header">
-            <div class="operator-card-title">ON AIR</div>
+            <div class="operator-card-title">OBS PROGRAM</div>
             <div class="operator-card-meta operator-card-meta-inline">
               <span>Program</span>
               <span class="operator-meta-sep">|</span>
@@ -42,7 +42,8 @@
           <div class="operator-preview" id="op-program-preview">
             <div class="operator-preview-placeholder">Program preview</div>
           </div>
-          <div class="operator-shot-caption" aria-label="On-air overlay text">
+          <div class="operator-shot-caption" aria-label="Published overlay">
+            <div class="t">Current</div>
             <div class="t" id="op-program-caption-title">—</div>
             <div class="p" id="op-program-caption-pair">—</div>
           </div>
@@ -62,10 +63,6 @@
           <div class="operator-preview" id="op-preview-preview">
             <div class="operator-preview-placeholder">Preview</div>
           </div>
-          <div class="operator-shot-caption" aria-label="Preview overlay text">
-            <div class="t" id="op-preview-caption-title">—</div>
-            <div class="p" id="op-preview-caption-pair">—</div>
-          </div>
         </div>
 
         <div class="operator-card operator-scenes-card op-area-scenes" id="op-scenes-card">
@@ -83,16 +80,15 @@
         <div class="operator-card operator-controls-card op-area-controls">
           <div class="operator-card-header">
             <div class="operator-card-title">Controls</div>
-            <div class="operator-card-meta">Large buttons</div>
           </div>
 
           <div class="operator-controls-current">
-            <div class="operator-controls-current-label">Title:</div>
+            <div class="operator-controls-current-label">Published Current:</div>
             <div class="operator-controls-current-value" id="op-current-title">—</div>
           </div>
 
           <div class="operator-controls-actions" aria-label="Apply actions">
-            <button class="operator-btn warn" id="op-clean-pair">Reset all</button>
+            <button class="operator-btn warn" id="op-clean-pair">Reset Current</button>
             <button class="operator-btn" id="op-clear">Clear pair</button>
             <button class="operator-btn" id="op-swap">Swap</button>
             <button class="operator-btn" id="op-apply-leader">Apply leader</button>
@@ -101,24 +97,24 @@
           </div>
 
           <div class="operator-controls-grid" aria-label="Overlay controls">
-            <button class="operator-btn" id="op-prev">Prev</button>
-            <button class="operator-btn" id="op-next">Next</button>
-            <button class="operator-btn" id="op-modal-cancel">Cancel</button>
+            <button class="operator-btn" id="op-prev">Undo</button>
+            <button class="operator-btn" id="op-next">Redo</button>
+            <button class="operator-btn" id="op-modal-cancel">Discard draft</button>
             <button class="operator-btn" id="op-hide">Hide</button>
-            <button class="operator-btn" id="op-apply">Apply to OBS</button>
-            <button class="operator-btn secondary" id="op-choose" style="display:none">Choose dancers</button>
+            <button class="operator-btn" id="op-apply-title">Apply title only</button>
           </div>
+          <div class="status" id="op-command-status" role="status"></div>
         </div>
 
         <div class="operator-card operator-dancers-card op-area-dancers">
           <div class="operator-card-header">
-            <div class="operator-card-title">Choose dancers</div>
+            <div class="operator-card-title">Draft</div>
             <div class="operator-card-meta">Finals only</div>
           </div>
 
           <div class="operator-dancers-body">
             <div class="operator-form-row">
-              <label class="operator-label">Division (Finals only)</label>
+              <label class="operator-label" for="op-division-select">Division</label>
               <select class="operator-select" id="op-division-select">
                 <option>—</option>
               </select>
@@ -148,7 +144,7 @@
             </div>
 
             <div class="operator-form-row">
-              <div class="operator-selected">Selected: <span id="op-selected-pair">—</span></div>
+              <div class="operator-selected">Draft title: <span id="op-selected-pair">—</span></div>
             </div>
           </div>
         </div>
@@ -244,6 +240,7 @@
     </div>
   </div>
 
+  <script src="/overlay-commands.js"></script>
   <script src="/operator-ui.js"></script>
 </body>
 </html>
