@@ -733,3 +733,16 @@ body.studio-off .operator-grid.operator-grid-v4 {
   gap: 10px;
   flex-wrap: wrap;
 }
+
+/* Entry back to the operator workspace from event preparation. */
+.preparation-live-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 42px;
+  padding: 0 .75rem;
+  border: 1px solid #3e7464;
+  border-radius: 6px;
+  background: #e4f5ef;
+  color: #12392e;
+  font-weight: 700;
+}

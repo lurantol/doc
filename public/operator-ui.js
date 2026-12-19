@@ -1,729 +1,320 @@
-// Operator Mode (Stages 2-5)
-// - Standalone page: /operator
-// - OBS WebSocket status + Program/Preview screenshots via server APIs
-// - Finals-only quick dancer pick
-// - History Undo/Redo
-// - Apply leader/follower separately (animations handled by Browser Overlay)
+(() => {
+  const $ = id => document.getElementById(id);
+  const commands = OverlayCommands.createRunner(() => document.querySelectorAll('[data-lock]'));
+  const status = $('op-command-status');
+  const finalSelect = $('op-division-select');
+  const roundSelect = $('op-round-contest');
+  const specialSelect = $('op-special-type');
+  const nextSelect = $('op-next-contest');
+  const search = $('op-search');
+  const solo = $('op-without-pair');
+  const allRoles = $('op-all-roles');
+  const specialItem = $('op-special-item');
+  const draft = { leader: null, follower: null, roundHeat: '', nextHeat: '' };
+  let mode = 'final';
+  let finals = [];
+  let contests = [];
+  let specials = [];
+  let heats = [];
+  let current = null;
+  let reading = false;
+  let publishedRequest = 0;
 
-(function () {
-  const $ = (id) => document.getElementById(id);
-
-  // Subtabs
-  const subtabBtns = document.querySelectorAll('.operator-tab-btn');
-  const subtabs = document.querySelectorAll('.operator-subtab');
-  subtabBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      const sub = btn.dataset.subtab;
-      subtabBtns.forEach(b => b.classList.remove('active'));
-      subtabs.forEach(s => s.classList.remove('active'));
-      btn.classList.add('active');
-      const el = document.getElementById('operator-subtab-' + sub);
-      if (el) el.classList.add('active');
-    });
-  });
-
-  // Elements
-  const obsStateEl = $('op-obs-state');
-  const obsPillEl = $('op-obs-pill');
-
-  const programBox = $('op-program-preview');
-  const previewBox = $('op-preview-preview');
-  const programSceneEl = $('op-program-scene');
-  const previewSceneEl = $('op-preview-scene');
-  const programUpdatedEl = $('op-program-updated');
-  const previewUpdatedEl = $('op-preview-updated');
-  const sceneHotkeysEl = $('op-scene-hotkeys');
-  const transitionBtnEl = $('op-transition');
-  const previewCardEl = $('op-preview-card');
-  const previewTitleEl = $('op-preview-title');
-  const previewMetaEl = $('op-preview-meta');
-  const scenesMetaEl = $('op-scenes-meta');
-
-  const hostEl = $('op-host') || $('op-obs-host');
-  const portEl = $('op-port') || $('op-obs-port');
-  const passEl = $('op-password') || $('op-obs-password');
-  const testBtn = $('op-test-conn') || $('op-test');
-  const saveBtn = $('op-save-settings') || $('op-save');
-  const reconnectBtn = $('op-reconnect');
-
-  const intervalEl = $('op-interval') || $('op-shot-interval');
-  const qualityEl = $('op-quality') || $('op-shot-quality');
-  const resEl = $('op-resolution') || $('op-shot-resolution');
-  const previewOnlyEl = $('op-preview-only-studio');
-  const autoRefreshEl = $('op-auto-refresh');
-
-  const hintEl = $('op-conn-hint');
-
-  // Operator controls
-  const btnUndo = $('op-prev');
-  const btnRedo = $('op-next');
-  const btnClear = $('op-clear');
-  const btnHide = $('op-hide');
-  const cancelBtn = $('op-modal-cancel');
-  const btnApplyTitle = $('op-apply-title');
-  const commandStatus = $('op-command-status');
-  const commands = OverlayCommands.createRunner(() => document.querySelectorAll(
-    '.operator-controls-card button, .operator-dancers-card button, .operator-dancers-card select, .operator-dancers-card input'
-  ));
-
-  // Draft controls
-  const divisionSelect = $('op-division-select');
-  const withoutPairEl = $('op-without-pair');
-  const leaderListEl = $('op-leader-list');
-  const followerListEl = $('op-follower-list');
-  const selectedPairEl = $('op-selected-pair');
-  const btnSwap = $('op-swap');
-  const btnCleanPair = $('op-clean-pair');
-  const btnApplyLeader = $('op-apply-leader');
-  const btnApplyFollower = $('op-apply-follower');
-  const btnApplyBoth = $('op-apply-both');
-
-  const currentTitleEl = $('op-current-title');
-
-  // Always show overlay text as plain captions (useful even when screenshots are small)
-  const programCaptionTitleEl = $('op-program-caption-title');
-  const programCaptionPairEl = $('op-program-caption-pair');
-
-  const historyEl = $('op-history');
-
-  // State
-  let settings = null;
-  let timer = null;
-  let programObjUrl = null;
-  let previewObjUrl = null;
-
-  let finals = []; // [{id,name,leaders,followers}]
-  let selected = {
-    divisionId: '',
-    withoutPair: false,
-    leaderNumber: null,
-    followerNumber: null,
-    leaderName: '',
-    followerName: ''
-  };
-
-  let lastOverlayState = null;
-  let overlayRequest = 0;
-
-  // OBS scenes hotkeys
-  let scenes = [];
-  let studioModeEnabled = false;
-  // Default layout until we get real status from OBS.
-  document.body.classList.add('studio-off');
-  let currentProgramSceneName = '';
-  let currentPreviewSceneName = '';
-
-  function isTypingInField(e) {
-    const t = e.target;
-    if (!t) return false;
-    const tag = String(t.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
-    if (t.isContentEditable) return true;
-    return false;
+  function fillSelect(select, items, placeholder, initial = '') {
+    select.replaceChildren(new Option(placeholder, ''), ...items.map(item => new Option(item.name, item.id)));
+    select.value = items.some(item => item.id === initial) ? initial : '';
   }
 
-  async function loadScenes() {
-    try {
-      const r = await apiGet('/api/operator/scenes');
-      if (!r || !r.ok) return;
-      scenes = Array.isArray(r.scenes) ? r.scenes : [];
-      studioModeEnabled = Boolean(r.studioModeEnabled);
-      currentProgramSceneName = r.currentProgramSceneName || '';
-      currentPreviewSceneName = r.currentPreviewSceneName || '';
-      renderSceneHotkeys();
-    } catch {
-      // ignore
+  function renderSpecial() {
+    const special = specials.find(item => item.id === specialSelect.value);
+    specialItem.replaceChildren(new Option('Только заголовок', ''), ...(special?.items || []).map(name => new Option(name, name)));
+  }
+
+  async function loadCatalogs() {
+    const responses = await Promise.allSettled([
+      OverlayCommands.request('/api/operator/finals'),
+      OverlayCommands.request('/api/contests'),
+      OverlayCommands.request('/api/round-buttons'),
+      OverlayCommands.request('/api/specials')
+    ]);
+    const [finalData, contestData, roundData, specialData] = responses.map(response => response.value);
+    finals = finalData?.finals || [];
+    contests = contestData || [];
+    heats = roundData?.length ? roundData : ['Heat 1', 'Heat 2', 'Heat 3', 'Heat 4'];
+    specials = specialData || [];
+    const rounds = contests.filter(contest => contest.type === 'rounds');
+    fillSelect(finalSelect, finals, 'Выберите финал', finals[0]?.id);
+    fillSelect(roundSelect, rounds, 'Выберите отбор', rounds[0]?.id);
+    fillSelect(nextSelect, contests, 'Выберите номинацию');
+    fillSelect(specialSelect, specials, 'Выберите тип Special', specials[0]?.id);
+    renderSpecial();
+    renderParticipants();
+    renderHeats();
+    renderDraft();
+    if (responses.some(response => response.status === 'rejected')) {
+      $('op-catalog-status').hidden = false;
+      OverlayCommands.setStatus($('op-catalog-status'), 'Не все списки доступны. Обновите страницу для повторной загрузки.', 'error');
     }
   }
 
-  async function switchSceneByIndex(index) {
-    try {
-      // Studio ON: switch Preview scenes (then Transition)
-      // Studio OFF: switch Program directly
-      const target = studioModeEnabled ? 'preview' : 'program';
-      await apiPost('/api/operator/switch-scene', { index, target });
-      // refresh state for highlighting
-      setTimeout(loadScenes, 150);
-    } catch (e) {
-      // optional: show in hint
-      if (hintEl) hintEl.textContent = String(e?.message || e || 'Failed to switch scene');
-    }
+  function filterKey(value) {
+    return String(value).normalize('NFC').toLocaleLowerCase().replaceAll('ё', 'е');
   }
 
-  async function triggerTransition() {
-    try {
-      await apiPost('/api/operator/transition', {});
-      // refresh state for highlighting
-      setTimeout(loadScenes, 150);
-    } catch (e) {
-      if (hintEl) hintEl.textContent = String(e?.message || e || 'Failed to transition');
-    }
-  }
-
-  if (transitionBtnEl) {
-    transitionBtnEl.addEventListener('click', triggerTransition);
-  }
-
-  function renderSceneHotkeys() {
-    if (!sceneHotkeysEl) return;
-    // Variant 3 UI:
-    // - Scene buttons are ALWAYS visible (if scenes exist) in the right column.
-    // - Studio ON: show PREVIEW + scenes + Transition.
-    // - Studio OFF: hide PREVIEW, show only scenes (no Transition).
-
-    const hasScenes = scenes.length > 0;
-    sceneHotkeysEl.style.display = hasScenes ? '' : 'none';
-    sceneHotkeysEl.innerHTML = '';
-
-    // Toggle PREVIEW card based on Studio Mode.
-    if (previewCardEl) previewCardEl.style.display = studioModeEnabled ? '' : 'none';
-
-    // Layout: collapse grid when Studio Mode is OFF.
-    document.body.classList.toggle('studio-on', studioModeEnabled);
-    document.body.classList.toggle('studio-off', !studioModeEnabled);
-
-    // Update small labels to reduce confusion.
-    if (scenesMetaEl) scenesMetaEl.textContent = studioModeEnabled ? 'Target: Preview' : 'Target: Program';
-    if (previewTitleEl) previewTitleEl.textContent = 'PREVIEW';
-    if (previewMetaEl) previewMetaEl.style.display = studioModeEnabled ? '' : 'none';
-
-    // Transition button is only meaningful in Studio Mode.
-    if (transitionBtnEl) {
-      transitionBtnEl.style.display = studioModeEnabled ? '' : 'none';
-    }
-
-    if (!hasScenes) return;
-
-    const max = Math.min(10, scenes.length);
-    const activeName = studioModeEnabled ? currentPreviewSceneName : currentProgramSceneName;
-    for (let i = 0; i < max; i++) {
-      const name = scenes[i].sceneName || '';
-      const btn = document.createElement('button');
-      const isActive = name && name === activeName;
-      const isOnAir = name && name === currentProgramSceneName;
-      btn.className = 'operator-scene-hotkey'
-        + (isActive ? ' active' : '')
-        + (isOnAir ? ' onair' : '');
-      btn.type = 'button';
-      btn.innerHTML = `<div class="k">${i + 1}</div><div class="n">${escapeHtml(name)}</div>`;
-      btn.addEventListener('click', () => switchSceneByIndex(i));
-      sceneHotkeysEl.appendChild(btn);
-    }
-  }
-
-  function escapeHtml(s) {
-    return String(s || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
-  }
-
-  function setObsPill(stateText, kind) {
-    if (obsStateEl) obsStateEl.textContent = stateText;
-    if (!obsPillEl) return;
-    obsPillEl.classList.remove('ok', 'warn', 'bad');
-    if (kind) obsPillEl.classList.add(kind);
-  }
-
-  async function apiGet(url) {
-    const r = await fetch(url, { cache: 'no-store' });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return await r.json();
-  }
-
-  async function apiPost(url, body) {
-    const r = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body || {})
-    });
-    if (!r.ok) {
-      let msg = `HTTP ${r.status}`;
-      try {
-        const j = await r.json();
-        if (j && j.error) msg = j.error;
-      } catch {}
-      throw new Error(msg);
-    }
-    return await r.json();
-  }
-
-  function currentSettingsFromForm() {
-    const resolution = (resEl && resEl.value) ? resEl.value : '1280x720';
-    let width = 1280;
-    let height = 720;
-    if (resolution && resolution.includes('x') && resolution !== 'custom') {
-      const [w, h] = resolution.split('x').map(x => parseInt(x, 10));
-      if (Number.isFinite(w) && Number.isFinite(h)) {
-        width = w; height = h;
+  function renderParticipants() {
+    const final = finals.find(item => item.id === finalSelect.value);
+    const groups = { leader: final?.leaders || [], follower: final?.followers || [] };
+    const tokens = filterKey(search.value).trim().split(/\s+/).filter(Boolean);
+    for (const [role, roster] of Object.entries(groups)) {
+      const list = $(`op-${role}-list`);
+      const candidates = allRoles.checked ? [...groups.leader, ...groups.follower] : roster;
+      const matches = candidates.filter(person => {
+        const label = filterKey(`${person.number} ${person.fullName}`);
+        return tokens.every(token => label.includes(token));
+      });
+      list.replaceChildren(...matches.map(person => {
+        const button = document.createElement('button');
+        const number = document.createElement('span');
+        number.className = 'bib';
+        number.textContent = person.number;
+        const name = document.createElement('span');
+        name.textContent = person.fullName;
+        button.type = 'button';
+        button.dataset.number = person.number;
+        button.dataset.role = role;
+        button.dataset.lock = '';
+        button.setAttribute('aria-pressed', draft[role]?.number === person.number);
+        button.append(number, name);
+        return button;
+      }));
+      if (!matches.length) {
+        const empty = document.createElement('p');
+        empty.className = 'muted';
+        empty.textContent = tokens.length ? 'Совпадений нет' : (final ? 'Список пуст' : 'Выберите финал');
+        list.append(empty);
       }
     }
-
-    return {
-      obsHost: hostEl ? hostEl.value.trim() : 'localhost',
-      obsPort: portEl ? Number(portEl.value) : 4455,
-      obsPassword: passEl ? passEl.value : '',
-      screenshotIntervalSec: intervalEl ? Number(intervalEl.value) : 1,
-      screenshotQuality: qualityEl ? Number(qualityEl.value) : 70,
-      screenshotWidth: width,
-      screenshotHeight: height,
-      previewOnlyIfStudioMode: previewOnlyEl ? Boolean(previewOnlyEl.checked) : true,
-      autoRefreshScreenshots: autoRefreshEl ? Boolean(autoRefreshEl.checked) : true
-    };
   }
 
-  function applySettingsToForm(s) {
-    if (!s) return;
-    if (hostEl) hostEl.value = s.obsHost || 'localhost';
-    if (portEl) portEl.value = String(s.obsPort ?? 4455);
-    if (passEl) passEl.value = s.obsPassword || '';
-
-    if (intervalEl) intervalEl.value = String(s.screenshotIntervalSec ?? 1);
-    if (qualityEl) qualityEl.value = String(s.screenshotQuality ?? 70);
-
-    const res = `${s.screenshotWidth ?? 1280}x${s.screenshotHeight ?? 720}`;
-    if (resEl) {
-      const opts = Array.from(resEl.options).map(o => o.value);
-      if (opts.includes(res)) resEl.value = res;
-      else resEl.value = opts[0] || '1280x720';
-    }
-
-    if (previewOnlyEl) previewOnlyEl.checked = Boolean(s.previewOnlyIfStudioMode);
-    if (autoRefreshEl) autoRefreshEl.checked = Boolean(s.autoRefreshScreenshots);
-  }
-
-  function ensurePreviewImg(containerEl, id) {
-    if (!containerEl) return null;
-    let img = containerEl.querySelector('img');
-    if (!img) {
-      containerEl.innerHTML = '';
-      img = document.createElement('img');
-      img.id = id;
-      img.alt = id;
-      img.style.width = '100%';
-      img.style.height = '100%';
-      // IMPORTANT: use 'contain' so the whole frame is visible.
-      // With 'cover' the bottom-left overlay (division/pair) gets cropped.
-      img.style.objectFit = 'contain';
-      img.style.background = '#000';
-      containerEl.appendChild(img);
-    }
-    return img;
-  }
-
-  async function fetchAndShowImage(url, kind) {
-    if (kind === 'preview' && !studioModeEnabled) {
-      // Variant #3: when Studio Mode is OFF we don't show Preview at all.
-      return;
-    }
-    const box = kind === 'program' ? programBox : previewBox;
-    const sceneEl = kind === 'program' ? programSceneEl : previewSceneEl;
-    const updEl = kind === 'program' ? programUpdatedEl : previewUpdatedEl;
-
-    if (!box) return;
-
-    const r = await fetch(url, { cache: 'no-store' });
-    if (r.status === 204) {
-      // Preview endpoint returns 204 when Studio Mode is OFF.
-      // Program should ideally never be 204, but handle defensively.
-      const msg = (kind === 'preview') ? 'Studio Mode is OFF' : 'Program unavailable';
-      box.innerHTML = `<div class="operator-preview-placeholder">${msg}</div>`;
-      box.style.removeProperty('--shot-bg');
-      if (sceneEl) sceneEl.textContent = '—';
-      if (updEl) updEl.textContent = '—';
-      return;
-    }
-    if (!r.ok) {
-      box.innerHTML = `<div class="operator-preview-placeholder">${kind.toUpperCase()} unavailable</div>`;
-      box.style.removeProperty('--shot-bg');
-      if (sceneEl) sceneEl.textContent = '—';
-      if (updEl) updEl.textContent = '—';
-      return;
-    }
-
-    const sceneHeader = r.headers.get('x-obs-scene');
-    const sceneName = sceneHeader ? decodeURIComponent(sceneHeader) : '—';
-    const blob = await r.blob();
-
-    const img = ensurePreviewImg(box, kind === 'program' ? 'op-program-img' : 'op-preview-img');
-    if (!img) return;
-
-    const objUrl = URL.createObjectURL(blob);
-    if (kind === 'program') {
-      if (programObjUrl) URL.revokeObjectURL(programObjUrl);
-      programObjUrl = objUrl;
-    } else {
-      if (previewObjUrl) URL.revokeObjectURL(previewObjUrl);
-      previewObjUrl = objUrl;
-    }
-    img.src = objUrl;
-    // Provide blurred background fill to avoid black side bars on contain.
-    box.style.setProperty('--shot-bg', `url("${objUrl}")`);
-
-    if (sceneEl) sceneEl.textContent = sceneName || '—';
-    if (updEl) updEl.textContent = new Date().toLocaleTimeString();
-  }
-
-  async function refreshStatus() {
-    try {
-      const st = await apiGet('/api/operator/obs-status');
-      if (!st.obsAvailable) {
-        setObsPill('server missing obs-websocket-js', 'bad');
-        return;
-      }
-      if (!st.connected) {
-        const msg = st.lastErrorMessage ? `disconnected (${st.lastErrorMessage})` : 'disconnected';
-        setObsPill(msg, 'bad');
-        return;
-      }
-      if (st.stale) setObsPill('connected (stale)', 'warn');
-      else setObsPill('connected', 'ok');
-    } catch {
-      setObsPill('status error', 'bad');
+  function renderHeats() {
+    const nextIsRound = contests.some(item => item.id === nextSelect.value && item.type === 'rounds');
+    $('op-next-heat-row').hidden = !nextIsRound;
+    for (const [id, key] of [['op-round-heats', 'roundHeat'], ['op-next-heats', 'nextHeat']]) {
+      $(id).replaceChildren(...['', ...heats].map(heat => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.lock = '';
+        button.dataset.heat = heat;
+        button.setAttribute('aria-pressed', draft[key] === heat);
+        button.textContent = heat || 'Без Heat';
+        return button;
+      }));
     }
   }
 
-  function restartScreenshotLoop() {
-    if (timer) {
-      clearInterval(timer);
-      timer = null;
+  function renderDraft() {
+    let title = 'Выберите номинацию';
+    if (mode === 'final' && finalSelect.value) {
+      const names = [draft.leader?.fullName, draft.follower?.fullName].filter(Boolean);
+      title = [finalSelect.selectedOptions[0].textContent, (solo.checked ? names.slice(0, 1) : names).join(' — ')].filter(Boolean).join(': ');
+    } else if (mode === 'round' && roundSelect.value) {
+      title = [roundSelect.selectedOptions[0].textContent, draft.roundHeat].filter(Boolean).join(' • ');
+    } else if (mode === 'special' && specialSelect.value) {
+      title = [specialSelect.selectedOptions[0].textContent, specialItem.value].filter(Boolean).join(' · ');
     }
-    const intervalSec = Math.max(0.25, Number(settings?.screenshotIntervalSec || 1));
-    const auto = Boolean(settings?.autoRefreshScreenshots);
-    if (!auto) return;
-
-    fetchAndShowImage('/api/operator/program.jpg', 'program').catch(() => {});
-    fetchAndShowImage('/api/operator/preview.jpg', 'preview').catch(() => {});
-
-    timer = setInterval(() => {
-      fetchAndShowImage('/api/operator/program.jpg', 'program').catch(() => {});
-      fetchAndShowImage('/api/operator/preview.jpg', 'preview').catch(() => {});
-    }, Math.round(intervalSec * 1000));
+    $('op-selected-pair').textContent = title;
+    $('op-apply-both').textContent = solo.checked ? 'Опубликовать соло' : 'Опубликовать пару';
+    const name = nextSelect.value && nextSelect.selectedOptions[0].textContent;
+    $('op-next-draft').textContent = name
+      ? 'NEXT: ' + [name, draft.nextHeat].filter(Boolean).join(' • ')
+      : 'Выберите номинацию';
   }
 
-  async function loadSettings() {
-    try {
-      const s = await apiGet('/api/operator/settings');
-      settings = s;
-      applySettingsToForm(settings);
-      restartScreenshotLoop();
-    } catch {}
+  function clearPicks() {
+    draft.leader = null;
+    draft.follower = null;
+    solo.checked = false;
+    search.value = '';
+    renderParticipants();
   }
 
-  async function saveSettings() {
-    const s = currentSettingsFromForm();
-    try {
-      await apiPost('/api/operator/settings', s);
-      settings = s;
-      if (hintEl) hintEl.textContent = 'Saved';
-      restartScreenshotLoop();
-    } catch (e) {
-      if (hintEl) hintEl.textContent = String(e.message || e);
+  function setMode(nextMode) {
+    mode = nextMode;
+    document.querySelector('[data-final-tools]').hidden = mode !== 'final';
+    for (const button of document.querySelectorAll('[data-mode]')) {
+      const active = button.dataset.mode === mode;
+      button.setAttribute('aria-pressed', active);
+      $('draft-' + button.dataset.mode).hidden = !active;
+      document.querySelector(`[data-actions="${button.dataset.mode}"]`).hidden = !active;
     }
+    renderDraft();
   }
 
-  async function testConnection() {
-    const s = currentSettingsFromForm();
-    try {
-      const r = await apiPost('/api/operator/test-connection', s);
-      if (hintEl) hintEl.textContent = r.studioModeEnabled ? 'OK (Studio Mode ON)' : 'OK (Studio Mode OFF)';
-      await refreshStatus();
-    } catch (e) {
-      if (hintEl) hintEl.textContent = String(e.message || e);
-      await refreshStatus();
-    }
+  function showStateBadge(id, text, state) {
+    OverlayCommands.setStatus($(id), text, state);
   }
 
-  async function doReconnect() {
-    try { await apiPost('/api/operator/reconnect', {}); } catch {}
-    await refreshStatus();
-  }
-
-  function renderHistory(items, index) {
-    if (!historyEl) return;
-    if (!Array.isArray(items) || items.length === 0) {
-      historyEl.innerHTML = '<div class="operator-history-item">—</div>';
-      return;
-    }
-    const visible = items.slice(Math.max(0, items.length - 25));
-    const start = items.length - visible.length;
-    const html = visible
-      .slice()
-      .reverse()
-      .map((it, j) => {
-        const i = start + (visible.length - 1 - j);
-        const active = i === index;
-        const t = (it.hidden ? '[HIDDEN] ' : '') + (it.title || '(no title)');
-        const p = it.withoutPair ? (it.leader || it.follower || '') : ((it.leader && it.follower) ? `${it.leader} — ${it.follower}` : (it.leader || it.follower || ''));
-        return `<div class="operator-history-item ${active ? 'active' : ''}"><div class="h-title">${escapeHtml(t)}</div><div class="h-pair">${escapeHtml(p)}</div></div>`;
-      })
-      .join('');
-    historyEl.innerHTML = html;
-  }
-
-  function escapeHtml(s) {
-    return String(s || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+  async function refreshPublished(channel) {
+    const requestId = ++publishedRequest;
+    const [currentResponse, nextResponse] = await Promise.allSettled([
+      OverlayCommands.request('/api/overlay-state'),
+      OverlayCommands.request('/api/state')
+    ]);
+    if (requestId !== publishedRequest) return false;
+    current = currentResponse.value || null;
+    const pair = current ? OverlayCommands.pairText(current) : '';
+    $('op-current-title').textContent = current ? (current.title || 'Титр отсутствует') : 'Состояние недоступно';
+    $('op-current-pair').hidden = !pair;
+    $('op-current-pair').textContent = pair;
+    showStateBadge('op-current-visibility',
+      !current ? 'Нет данных' : current.hidden ? 'Скрыт' : current.title || pair ? 'Опубликован' : 'Пусто',
+      !current || current.hidden ? 'warning' : current.title || pair ? 'success' : 'neutral');
+    const next = nextResponse.value;
+    $('op-next-title').textContent = next ? (next.nextTitle.replace(/^NEXT: /, '') || 'Анонс отсутствует') : 'Состояние недоступно';
+    showStateBadge('op-next-visibility', !next ? 'Нет данных' : next.nextTitle ? 'Опубликован' : 'Пусто',
+      !next ? 'warning' : next.nextTitle ? 'success' : 'neutral');
+    const available = Boolean(current && next);
+    showStateBadge('op-server', available ? 'Сервер · на связи' : current || next ? 'Сервер · часть данных недоступна' : 'Сервер · нет связи',
+      available ? 'success' : 'warning');
+    $('op-hide').textContent = current?.hidden ? 'Показать титр' : 'Скрыть титр';
+    return channel === 'next' ? Boolean(next) : Boolean(current);
   }
 
   async function refreshHistory() {
+    if (!$('op-history-panel').open) return;
     try {
-      const h = await apiGet('/api/operator/history');
-      renderHistory(h.items, h.index);
-    } catch {}
+      const { items, index } = await OverlayCommands.request('/api/operator/history');
+      const start = Math.max(0, items.length - 25);
+      $('op-history').replaceChildren(...items.slice(start).map((snapshot, offset) => {
+        const row = document.createElement('li');
+        row.textContent = OverlayCommands.currentText(snapshot);
+        if (start + offset === index) row.setAttribute('aria-current', 'true');
+        return row;
+      }).reverse());
+    } catch {
+      const row = document.createElement('li');
+      row.textContent = 'История недоступна.';
+      $('op-history').replaceChildren(row);
+    }
   }
 
-  async function refreshOverlayState() {
-    const requestId = ++overlayRequest;
-    let state = null;
-    try {
-      state = await OverlayCommands.request('/api/overlay-state');
-    } catch {}
-    if (requestId !== overlayRequest) return false;
-    lastOverlayState = state;
-    btnHide.textContent = state?.hidden ? 'Show' : 'Hide';
-    currentTitleEl.textContent = OverlayCommands.currentText(state);
-    programCaptionTitleEl.textContent = state ? (state.hidden ? 'Скрыт' : state.title || 'Пусто') : 'Состояние недоступно';
-    programCaptionPairEl.textContent = !state || state.hidden ? '' : (
-      state.withoutPair ? (state.leader || state.follower) : [state.leader, state.follower].filter(Boolean).join(' — ')
-    );
-    return Boolean(state);
-  }
-
-  function overlayCommand(command, success, { payload, onSuccess } = {}) {
-    return commands.run('/api/operator/' + command, {
-      payload, onSuccess, success, status: commandStatus,
+  function publish(endpoint, success, { payload, onSuccess, channel } = {}) {
+    return commands.run('/api/' + endpoint, {
+      payload, onSuccess, status, success,
       refresh: async () => {
-        const refreshed = await refreshOverlayState();
-        refreshHistory();
-        return refreshed;
+        const result = await refreshPublished(channel);
+        if (channel !== 'next') refreshHistory();
+        return result;
       }
     });
   }
 
-  function resetPick() {
-    selected.withoutPair = false;
-    selected.leaderNumber = null;
-    selected.followerNumber = null;
-    selected.leaderName = '';
-    selected.followerName = '';
-    withoutPairEl.checked = false;
-    renderLists();
+  function warning(message) {
+    OverlayCommands.setStatus(status, message, 'warning');
   }
 
-  function actionHideToggle() {
-    if (!lastOverlayState) {
-      commandStatus.textContent = 'Состояние недоступно. Дождитесь обновления.';
-      return;
+  function applyFinal(action) {
+    if (!finalSelect.value) return warning('Выберите финал.');
+    if (action === 'setBoth' && !solo.checked && !(draft.leader && draft.follower)) {
+      return warning('Выберите пару или опубликуйте одно имя.');
     }
-    const show = lastOverlayState.hidden;
-    overlayCommand(show ? 'show' : 'hide', show ? 'Титр показан.' : 'Титр скрыт.');
+    publish('operator/set', 'Current опубликован.', { payload: {
+      action, divisionId: finalSelect.value, withoutPair: solo.checked,
+      leaderNumber: draft.leader?.number ?? null, followerNumber: draft.follower?.number ?? null
+    } });
   }
 
-  function applySelection(action) {
-    if (!selected.divisionId) {
-      commandStatus.textContent = 'Выберите финал.';
-      return;
-    }
-    const { divisionId, withoutPair, leaderNumber, followerNumber } = selected;
-    if (action === 'setBoth' && !withoutPair && (leaderNumber === null || followerNumber === null)) {
-      commandStatus.textContent = 'Выберите обоих участников или примените одно имя.';
-      return;
-    }
-    overlayCommand('set', 'Current опубликован.', {
-      payload: { action, divisionId, withoutPair, leaderNumber, followerNumber }
+  for (const button of document.querySelectorAll('[data-mode]')) {
+    button.addEventListener('click', () => setMode(button.dataset.mode));
+  }
+  for (const role of ['leader', 'follower']) {
+    $(`op-${role}-list`).addEventListener('click', event => {
+      const button = event.target.closest('button[data-number]');
+      if (!button || commands.pending) return;
+      const final = finals.find(item => item.id === finalSelect.value);
+      draft[role] = [...final.leaders, ...final.followers].find(person => person.number === Number(button.dataset.number));
+      for (const choice of button.parentElement.querySelectorAll('button')) choice.setAttribute('aria-pressed', choice === button);
+      renderDraft();
+    });
+  }
+  for (const [id, key] of [['op-round-heats', 'roundHeat'], ['op-next-heats', 'nextHeat']]) {
+    $(id).addEventListener('click', event => {
+      const button = event.target.closest('button[data-heat]');
+      if (!button || commands.pending) return;
+      draft[key] = button.dataset.heat;
+      for (const choice of button.parentElement.querySelectorAll('button')) choice.setAttribute('aria-pressed', choice === button);
+      renderDraft();
     });
   }
 
-  async function loadFinals() {
-    try {
-      const r = await apiGet('/api/operator/finals');
-      finals = Array.isArray(r.finals) ? r.finals : [];
-
-      if (divisionSelect) {
-        if (finals.length === 0) {
-          divisionSelect.innerHTML = '<option value="" disabled>(no finals)</option>';
-          divisionSelect.value = '';
-          divisionSelect.disabled = true;
-          selected.divisionId = '';
-        } else {
-          divisionSelect.disabled = false;
-          divisionSelect.replaceChildren(new Option('Select a final', ''), ...finals.map(f => new Option(f.name, f.id)));
-
-          // keep selection if still present
-          if (!selected.divisionId || !finals.some(f => f.id === selected.divisionId)) {
-            selected.divisionId = finals[0].id;
-          }
-          divisionSelect.value = selected.divisionId;
-        }
-      }
-
-      renderLists();
-    } catch (e) {
-      finals = [];
-      selected.divisionId = '';
-      if (divisionSelect) {
-        divisionSelect.innerHTML = '<option value="" disabled>(failed to load finals)</option>';
-        divisionSelect.value = '';
-        divisionSelect.disabled = true;
-      }
-      if (leaderListEl) leaderListEl.innerHTML = '<div class="operator-list-empty">Ошибка загрузки финалов</div>';
-      if (followerListEl) followerListEl.innerHTML = '<div class="operator-list-empty">Ошибка загрузки финалов</div>';
-      updateSelectedText();
-    }
-  }
-
-  function getCurrentFinal() {
-    return finals.find(f => f.id === selected.divisionId) || null;
-  }
-
-  function renderLists() {
-    const f = getCurrentFinal();
-    const leaders = (f?.leaders || []);
-    const followers = (f?.followers || []);
-
-    // Two-column pick lists (no search). Operator should see full configured lists.
-    if (leaderListEl) leaderListEl.innerHTML = renderPickList(leaders, 'leader');
-    if (followerListEl) followerListEl.innerHTML = renderPickList(followers, 'follower');
-
-    bindPickHandlers();
-    updateSelectedText();
-  }
-
-  function renderPickList(items, kind) {
-    if (!Array.isArray(items) || items.length === 0) {
-      return '<div class="operator-list-empty">(no dancers configured)</div>';
-    }
-    return items.map(p => {
-      const active = (kind === 'leader')
-        ? (selected.leaderNumber === p.number)
-        : (selected.followerNumber === p.number);
-      return `<button class="operator-list-item ${active ? 'active' : ''}" data-kind="${kind}" data-number="${p.number}" data-name="${escapeHtml(p.fullName)}">${escapeHtml(p.number)}. ${escapeHtml(p.fullName)}</button>`;
-    }).join('');
-  }
-
-  function bindPickHandlers() {
-    const btns = document.querySelectorAll('.operator-list-item');
-    btns.forEach(b => {
-      b.addEventListener('click', () => {
-        const kind = b.dataset.kind;
-        const num = Number(b.dataset.number);
-        const name = b.dataset.name ? decodeHtmlEntities(b.dataset.name) : '';
-        if (kind === 'leader') {
-          selected.leaderNumber = num;
-          selected.leaderName = name;
-        } else {
-          selected.followerNumber = num;
-          selected.followerName = name;
-        }
-        renderLists();
-      });
-    });
-  }
-
-  function decodeHtmlEntities(str) {
-    const txt = document.createElement('textarea');
-    txt.innerHTML = str;
-    return txt.value;
-  }
-
-  function updateSelectedText() {
-    selected.withoutPair = Boolean(withoutPairEl?.checked);
-    const title = getCurrentFinal()?.name || '';
-    const l = selected.leaderName || '';
-    const f = selected.followerName || '';
-
-    let pairText = '';
-    if (selected.withoutPair) pairText = l || f;
-    else pairText = (l && f) ? `${l} — ${f}` : (l || f);
-
-    if (selectedPairEl) {
-      selectedPairEl.textContent = title ? `${title}: ${pairText || '—'}` : (pairText || '—');
-    }
-
-    btnApplyBoth.textContent = selected.withoutPair ? 'Apply solo' : 'Apply pair';
-  }
-
-  function swap() {
-    const ln = selected.leaderNumber;
-    const fn = selected.followerNumber;
-    const lname = selected.leaderName;
-    const fname = selected.followerName;
-    selected.leaderNumber = fn;
-    selected.followerNumber = ln;
-    selected.leaderName = fname;
-    selected.followerName = lname;
-    renderLists();
-  }
-
-  // Draft changes are local. Only the explicit command buttons publish.
-  divisionSelect.addEventListener('change', () => {
-    selected.divisionId = divisionSelect.value;
-    resetPick();
-  });
-  withoutPairEl.addEventListener('change', updateSelectedText);
-  btnSwap.addEventListener('click', swap);
-  cancelBtn.addEventListener('click', () => {
-    selected.divisionId = '';
-    divisionSelect.value = '';
-    resetPick();
-    commandStatus.textContent = 'Черновик сброшен.';
+  finalSelect.addEventListener('change', () => { clearPicks(); renderDraft(); });
+  roundSelect.addEventListener('change', () => { draft.roundHeat = ''; renderHeats(); renderDraft(); });
+  nextSelect.addEventListener('change', () => { draft.nextHeat = ''; renderHeats(); renderDraft(); });
+  specialSelect.addEventListener('change', () => { renderSpecial(); renderDraft(); });
+  specialItem.addEventListener('change', renderDraft);
+  search.addEventListener('input', renderParticipants);
+  allRoles.addEventListener('change', renderParticipants);
+  solo.addEventListener('change', renderDraft);
+  $('op-swap').addEventListener('click', () => {
+    [draft.leader, draft.follower] = [draft.follower, draft.leader];
+    renderParticipants();
+    renderDraft();
   });
 
-  btnCleanPair.addEventListener('click', () => overlayCommand('reset-all', 'Current очищен.'));
-  btnApplyLeader.addEventListener('click', () => applySelection('setLeader'));
-  btnApplyFollower.addEventListener('click', () => applySelection('setFollower'));
-  btnApplyBoth.addEventListener('click', () => applySelection('setBoth'));
-  btnApplyTitle.addEventListener('click', () => applySelection('setTitle'));
-
-  btnUndo.addEventListener('click', () => overlayCommand('undo', 'Изменение отменено.'));
-  btnRedo.addEventListener('click', () => overlayCommand('redo', 'Изменение повторено.'));
-  btnClear.addEventListener('click', () => {
-    const clearDraft = selected.divisionId === lastOverlayState?.divisionId;
-    overlayCommand('clear', 'Пара очищена.', { onSuccess: clearDraft ? resetPick : undefined });
+  $('op-apply-both').addEventListener('click', () => applyFinal('setBoth'));
+  $('op-apply-leader').addEventListener('click', () => applyFinal('setLeader'));
+  $('op-apply-follower').addEventListener('click', () => applyFinal('setFollower'));
+  $('op-apply-title').addEventListener('click', () => applyFinal('setTitle'));
+  $('op-apply-round').addEventListener('click', () => {
+    if (!roundSelect.value) return warning('Выберите отбор.');
+    publish('onair/rounds', 'Отбор опубликован.', { payload: { contestId: roundSelect.value, heatLabel: draft.roundHeat } });
   });
-  btnHide.addEventListener('click', actionHideToggle);
-
-  if (testBtn) testBtn.addEventListener('click', testConnection);
-  if (saveBtn) saveBtn.addEventListener('click', saveSettings);
-  if (reconnectBtn) reconnectBtn.addEventListener('click', doReconnect);
-
-  // init
-  loadSettings().finally(() => {
-    // Load the list of finals for the draft controls.
-    loadFinals();
-    refreshStatus();
-    setInterval(refreshStatus, 2000);
-    refreshHistory();
-    refreshOverlayState();
-    setInterval(refreshHistory, 1500);
-    setInterval(() => { if (!commands.pending) refreshOverlayState(); }, 1500);
-
-    // Scenes hotkeys (only visible in Studio Mode)
-    loadScenes();
-    setInterval(loadScenes, 3000);
-
-    document.addEventListener('keydown', (e) => {
-      if (!studioModeEnabled) return;
-      if (isTypingInField(e)) return;
-      const k = String(e.key || '');
-      if (k === 't' || k === 'T') {
-        e.preventDefault();
-        triggerTransition();
-        return;
-      }
-      if (!/^[1-5]$/.test(k)) return;
-      const idx = parseInt(k, 10) - 1;
-      if (!Number.isFinite(idx)) return;
-      if (idx < 0 || idx >= Math.min(5, scenes.length)) return;
-      e.preventDefault();
-      switchSceneByIndex(idx);
-    });
+  $('op-apply-special').addEventListener('click', () => {
+    if (!specialSelect.value) return warning('Выберите тип Special.');
+    publish('onair/special', 'Special опубликован.', { payload: {
+      specialId: specialSelect.value, itemText: specialItem.value, noPair: !specialItem.value
+    } });
   });
+  $('op-apply-next').addEventListener('click', () => {
+    if (!nextSelect.value) return warning('Выберите номинацию для NEXT.');
+    publish('next', 'NEXT опубликован.', { channel: 'next', payload: { contestId: nextSelect.value, heatLabel: draft.nextHeat } });
+  });
+  $('op-clear-next').addEventListener('click', () => publish('reset/next', 'NEXT очищен.', { channel: 'next' }));
+
+  $('op-modal-cancel').addEventListener('click', () => {
+    if (mode === 'final') { finalSelect.value = ''; clearPicks(); }
+    else if (mode === 'round') { roundSelect.value = ''; draft.roundHeat = ''; renderHeats(); }
+    else { specialSelect.value = ''; renderSpecial(); }
+    renderDraft();
+    OverlayCommands.setStatus(status, 'Черновик сброшен.', 'neutral');
+  });
+  $('op-clear').addEventListener('click', () => publish('operator/clear', 'Пара очищена.', {
+    onSuccess: mode === 'final' && finalSelect.value === current?.divisionId ? () => { clearPicks(); renderDraft(); } : undefined
+  }));
+  $('op-prev').addEventListener('click', () => publish('operator/undo', 'Изменение отменено.'));
+  $('op-next').addEventListener('click', () => publish('operator/redo', 'Изменение повторено.'));
+  $('op-hide').addEventListener('click', () => {
+    if (!current) return warning('Состояние недоступно. Дождитесь обновления.');
+    publish(current.hidden ? 'operator/show' : 'operator/hide', current.hidden ? 'Титр показан.' : 'Титр скрыт.');
+  });
+
+  const dialog = $('op-reset-dialog');
+  $('op-clean-pair').addEventListener('click', () => {
+    dialog.returnValue = '';
+    dialog.showModal();
+  });
+  dialog.addEventListener('close', () => {
+    if (dialog.returnValue === 'reset') publish('operator/reset-all', 'Current очищен.');
+  });
+  $('op-history-panel').addEventListener('toggle', refreshHistory);
+
+  async function poll() {
+    if (commands.pending || reading || document.hidden) return;
+    reading = true;
+    try { await refreshPublished(); } finally { reading = false; }
+  }
+
+  loadCatalogs();
+  poll();
+  setInterval(poll, 1500);
 })();

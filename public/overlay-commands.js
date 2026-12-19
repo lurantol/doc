@@ -1,4 +1,4 @@
-// Shared by the two overlay control screens.
+// Overlay publication requests and feedback.
 const OverlayCommands = (() => {
   async function request(url, options) {
     const controller = new AbortController();
@@ -17,11 +17,18 @@ const OverlayCommands = (() => {
     }
   }
 
+  function pairText(state) {
+    return state.withoutPair ? (state.leader || state.follower || '') : [state.leader, state.follower].filter(Boolean).join(' — ');
+  }
+
   function currentText(state) {
-    if (!state) return 'Состояние недоступно';
-    const pair = state.withoutPair ? (state.leader || state.follower) : [state.leader, state.follower].filter(Boolean).join(' — ');
-    const text = [state.title, pair].filter(Boolean).join(' · ');
+    const text = [state.title, pairText(state)].filter(Boolean).join(' · ');
     return state.hidden ? `Скрыт${text ? ' · ' + text : ''}` : (text || 'Пусто');
+  }
+
+  function setStatus(element, text, state) {
+    if (element.textContent !== text) element.textContent = text;
+    element.dataset.state = state;
   }
 
   function createRunner(controls) {
@@ -33,7 +40,7 @@ const OverlayCommands = (() => {
         pending = true;
         const enabled = Array.from(controls()).filter(control => !control.disabled);
         enabled.forEach(control => { control.disabled = true; });
-        status.textContent = 'Выполняется…';
+        setStatus(status, 'Выполняется…', 'progress');
         try {
           let result;
           try {
@@ -45,22 +52,23 @@ const OverlayCommands = (() => {
             if (result?.ok !== true) throw new Error(result?.error || 'Нет подтверждения от сервера.');
           } catch (error) {
             if (error.status >= 400 && error.status < 500) {
-              status.textContent = `Команда отклонена. ${error.message}`;
+              setStatus(status, `Команда отклонена. ${error.message}`, 'error');
               return;
             }
             const detail = error.status ? ` (${error.message})` : '';
-            status.textContent = `Результат не подтверждён${detail}. Проверяем опубликованное состояние…`;
+            setStatus(status, `Результат не подтверждён${detail}. Проверяем опубликованное состояние…`, 'progress');
             const refreshed = await refresh();
-            status.textContent = refreshed
+            setStatus(status, refreshed
               ? `Результат не подтверждён${detail}. Состояние перечитано. Сверьте его перед повтором.`
-              : `Результат не подтверждён${detail}. Восстановите связь и проверьте состояние перед повтором.`;
+              : `Результат не подтверждён${detail}. Восстановите связь и проверьте состояние перед повтором.`, 'warning');
             return;
           }
 
           onSuccess?.();
           const refreshed = await refresh();
           const message = result.changed === false ? 'Нет изменений.' : success;
-          status.textContent = refreshed ? message : `${message} Текущее состояние недоступно.`;
+          setStatus(status, refreshed ? message : `${message} Текущее состояние недоступно.`,
+            !refreshed ? 'warning' : result.changed === false ? 'neutral' : 'success');
         } finally {
           enabled.forEach(control => { control.disabled = false; });
           pending = false;
@@ -69,5 +77,5 @@ const OverlayCommands = (() => {
     };
   }
 
-  return { request, currentText, createRunner };
+  return { request, currentText, pairText, setStatus, createRunner };
 })();

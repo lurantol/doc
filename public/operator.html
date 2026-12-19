@@ -1,246 +1,172 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="ru">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Operator Mode</title>
-  <link rel="stylesheet" href="/styles.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Эфирный пульт · Overlay Control</title>
+  <link rel="stylesheet" href="/operator.css">
 </head>
 <body>
-  <div class="operator-shell operator-standalone">
-    <div class="operator-topbar">
-      <div class="operator-title">
-        <div class="operator-title-main">Operator Mode</div>
-              </div>
+  <main class="workspace">
+    <header class="workspace-header">
+      <h1>Эфирный пульт</h1>
+      <a class="button" href="/">Подготовка мероприятия ↗</a>
+    </header>
 
-      <div class="operator-status">
-        <a class="operator-btn secondary" href="/" rel="noopener noreferrer">Back to Admin</a>
-        <span class="operator-pill" id="op-obs-pill">OBS: <span id="op-obs-state">—</span></span>
-        <button class="operator-btn secondary" id="op-reconnect">Reconnect</button>
-      </div>
-    </div>
-
-    <div class="operator-tabs">
-      <button class="operator-tab-btn active" data-subtab="view">View</button>
-      <button class="operator-tab-btn" data-subtab="settings">Settings</button>
-    </div>
-
-    <div id="operator-subtab-view" class="operator-subtab active">
-      <div class="operator-grid operator-grid-v4">
-        <!-- Row 1: ON AIR | PREVIEW | SCENES -->
-        <div class="operator-card operator-preview-card op-area-program" id="op-program-card">
-          <div class="operator-card-header">
-            <div class="operator-card-title">OBS PROGRAM</div>
-            <div class="operator-card-meta operator-card-meta-inline">
-              <span>Program</span>
-              <span class="operator-meta-sep">|</span>
-              <span>Scene: <span id="op-program-scene">—</span></span>
-              <span class="operator-meta-sep">|</span>
-              <span>Updated: <span id="op-program-updated">—</span></span>
-            </div>
-          </div>
-          <div class="operator-preview" id="op-program-preview">
-            <div class="operator-preview-placeholder">Program preview</div>
-          </div>
-          <div class="operator-shot-caption" aria-label="Published overlay">
-            <div class="t">Current</div>
-            <div class="t" id="op-program-caption-title">—</div>
-            <div class="p" id="op-program-caption-pair">—</div>
-          </div>
+    <section class="published" aria-label="Опубликованное состояние">
+      <article class="published-current">
+        <div class="state-label"><a href="#draft">Current</a><span id="op-current-visibility" class="chip">Загрузка</span></div>
+        <p id="op-current-title">—</p>
+        <p id="op-current-pair" class="published-pair" hidden></p>
+      </article>
+      <article class="published-next">
+        <div class="state-label"><a href="#next-editor">NEXT</a><span id="op-next-visibility" class="chip">Загрузка</span></div>
+        <p id="op-next-title">—</p>
+      </article>
+      <div class="command-bar">
+        <div class="command-feedback">
+          <span id="op-server" class="chip" data-state="progress">Сервер · проверка</span>
+          <p id="op-command-status" role="status">Команды ещё не выполнялись</p>
         </div>
-
-        <div class="operator-card operator-preview-card op-area-preview" id="op-preview-card">
-          <div class="operator-card-header">
-            <div class="operator-card-title" id="op-preview-title">PREVIEW</div>
-            <div class="operator-card-meta operator-card-meta-inline" id="op-preview-meta">
-              <span>Studio Mode</span>
-              <span class="operator-meta-sep">|</span>
-              <span>Scene: <span id="op-preview-scene">—</span></span>
-              <span class="operator-meta-sep">|</span>
-              <span>Updated: <span id="op-preview-updated">—</span></span>
-            </div>
-          </div>
-          <div class="operator-preview" id="op-preview-preview">
-            <div class="operator-preview-placeholder">Preview</div>
-          </div>
-        </div>
-
-        <div class="operator-card operator-scenes-card op-area-scenes" id="op-scenes-card">
-          <div class="operator-card-header">
-            <div class="operator-card-title" id="op-scenes-title">SCENES</div>
-            <div class="operator-card-meta" id="op-scenes-meta">—</div>
-          </div>
-          <div class="operator-scenes-body">
-            <div class="operator-scene-hotkeys" id="op-scene-hotkeys" style="display:none"></div>
-            <button class="operator-scene-transition" id="op-transition" type="button" style="display:none">Transition</button>
-          </div>
-        </div>
-
-        <!-- Row 2: CONTROLS | CHOOSE DANCERS -->
-        <div class="operator-card operator-controls-card op-area-controls">
-          <div class="operator-card-header">
-            <div class="operator-card-title">Controls</div>
-          </div>
-
-          <div class="operator-controls-current">
-            <div class="operator-controls-current-label">Published Current:</div>
-            <div class="operator-controls-current-value" id="op-current-title">—</div>
-          </div>
-
-          <div class="operator-controls-actions" aria-label="Apply actions">
-            <button class="operator-btn warn" id="op-clean-pair">Reset Current</button>
-            <button class="operator-btn" id="op-clear">Clear pair</button>
-            <button class="operator-btn" id="op-swap">Swap</button>
-            <button class="operator-btn" id="op-apply-leader">Apply leader</button>
-            <button class="operator-btn" id="op-apply-follower">Apply follower</button>
-            <button class="operator-btn primary" id="op-apply-both">Apply pair</button>
-          </div>
-
-          <div class="operator-controls-grid" aria-label="Overlay controls">
-            <button class="operator-btn" id="op-prev">Undo</button>
-            <button class="operator-btn" id="op-next">Redo</button>
-            <button class="operator-btn" id="op-modal-cancel">Discard draft</button>
-            <button class="operator-btn" id="op-hide">Hide</button>
-            <button class="operator-btn" id="op-apply-title">Apply title only</button>
-          </div>
-          <div class="status" id="op-command-status" role="status"></div>
-        </div>
-
-        <div class="operator-card operator-dancers-card op-area-dancers">
-          <div class="operator-card-header">
-            <div class="operator-card-title">Draft</div>
-            <div class="operator-card-meta">Finals only</div>
-          </div>
-
-          <div class="operator-dancers-body">
-            <div class="operator-form-row">
-              <label class="operator-label" for="op-division-select">Division</label>
-              <select class="operator-select" id="op-division-select">
-                <option>—</option>
-              </select>
-            </div>
-
-            <div class="operator-form-row">
-              <label class="operator-checkbox">
-                <input type="checkbox" id="op-without-pair" />
-                Without partner
-              </label>
-            </div>
-
-            <div class="operator-dual">
-              <div class="operator-dual-col">
-                <div class="operator-dual-title">LEADER</div>
-                <div class="operator-list" id="op-leader-list">
-                  <div class="operator-list-empty">Выберите номинацию</div>
-                </div>
-              </div>
-
-              <div class="operator-dual-col">
-                <div class="operator-dual-title">FOLLOWER</div>
-                <div class="operator-list" id="op-follower-list">
-                  <div class="operator-list-empty">Выберите номинацию</div>
-                </div>
-              </div>
-            </div>
-
-            <div class="operator-form-row">
-              <div class="operator-selected">Draft title: <span id="op-selected-pair">—</span></div>
-            </div>
-          </div>
+        <div class="button-group">
+          <button type="button" id="op-prev" data-lock>Отменить</button>
+          <button type="button" id="op-next" data-lock>Повторить</button>
+          <button type="button" id="op-hide" data-lock>Скрыть титр</button>
         </div>
       </div>
+    </section>
 
-      <div class="operator-card operator-history-card">
-        <div class="operator-card-header">
-          <div class="operator-card-title">History</div>
-          <div class="operator-card-meta">Newest first</div>
+    <div class="workspace-grid">
+      <section id="draft" class="panel" aria-labelledby="draft-title">
+        <div class="section-header"><h2 id="draft-title">Черновик Current</h2></div>
+        <div class="mode-picker" role="group" aria-label="Тип титра">
+          <button type="button" data-mode="final" aria-pressed="true" data-lock>Финал</button>
+          <button type="button" data-mode="round" aria-pressed="false" data-lock>Отбор</button>
+          <button type="button" data-mode="special" aria-pressed="false" data-lock>Special</button>
         </div>
-        <div class="operator-history" id="op-history">
-          <div class="operator-history-item">—</div>
+
+        <div id="draft-final">
+          <div class="fields">
+            <label>Финал<select id="op-division-select" data-lock></select></label>
+            <label>Поиск участников<input id="op-search" type="search" placeholder="Имя или номер" autocomplete="off" data-lock></label>
+          </div>
+          <div class="participant-columns">
+            <section aria-labelledby="op-leaders-title">
+              <h3 id="op-leaders-title">Лидеры</h3>
+              <div id="op-leader-list" class="participant-list"></div>
+            </section>
+            <section aria-labelledby="op-followers-title">
+              <h3 id="op-followers-title">Фолловеры</h3>
+              <div id="op-follower-list" class="participant-list"></div>
+            </section>
+          </div>
         </div>
-      </div>
+
+        <div id="draft-round" hidden>
+          <label>Номинация<select id="op-round-contest" data-lock></select></label>
+          <fieldset><legend>Heat</legend><div class="button-group" id="op-round-heats"></div></fieldset>
+        </div>
+
+        <div id="draft-special" hidden>
+          <div class="fields">
+            <label>Тип Special<select id="op-special-type" data-lock></select></label>
+            <label>Участник или команда<select id="op-special-item" data-lock></select></label>
+          </div>
+        </div>
+
+        <div class="draft-review">
+          <div><div class="state-label">Текст к публикации</div><p id="op-selected-pair">Выберите номинацию</p></div>
+        </div>
+        <div class="draft-actions button-group" data-actions="final">
+          <button type="button" class="primary" id="op-apply-both" data-lock>Опубликовать пару</button>
+          <button type="button" id="op-apply-leader" data-lock>Лидера в эфир</button>
+          <button type="button" id="op-apply-follower" data-lock>Фолловера в эфир</button>
+          <button type="button" id="op-apply-title" data-lock>Только заголовок</button>
+        </div>
+        <div class="draft-actions button-group" data-actions="round" hidden>
+          <button type="button" class="primary" id="op-apply-round" data-lock>Опубликовать отбор</button>
+        </div>
+        <div class="draft-actions button-group" data-actions="special" hidden>
+          <button type="button" class="primary" id="op-apply-special" data-lock>Опубликовать Special</button>
+        </div>
+        <div class="draft-footer">
+          <div class="draft-tools button-group" data-final-tools>
+            <button type="button" id="op-swap" data-lock>Поменять местами</button>
+            <label class="check"><input type="checkbox" id="op-without-pair" data-lock> Соло</label>
+            <label class="check"><input type="checkbox" id="op-all-roles" data-lock> Все роли</label>
+          </div>
+          <div class="button-group">
+            <button type="button" id="op-clear" data-lock>Очистить пару в Current</button>
+            <button type="button" id="op-modal-cancel" data-lock>Сбросить черновик</button>
+          </div>
+        </div>
+        <p id="op-catalog-status" role="status" hidden></p>
+      </section>
+
+      <aside class="workspace-side">
+        <section id="next-editor" class="panel" aria-labelledby="next-title">
+          <div class="section-header"><h2 id="next-title">Черновик NEXT</h2></div>
+          <label>Следующая номинация<select id="op-next-contest" data-lock></select></label>
+          <fieldset id="op-next-heat-row" hidden><legend>Heat</legend><div class="button-group" id="op-next-heats"></div></fieldset>
+          <div class="next-review"><div class="state-label">Текст анонса</div><p id="op-next-draft">Выберите номинацию</p></div>
+          <div class="button-group">
+            <button type="button" id="op-apply-next" class="primary" data-lock>Опубликовать NEXT</button>
+            <button type="button" id="op-clear-next" data-lock>Очистить NEXT</button>
+          </div>
+        </section>
+
+        <details class="panel obs-panel" open>
+          <summary><span>Управление OBS</span><span id="op-obs-pill" class="chip">OBS · <span id="op-obs-state">проверка</span></span></summary>
+          <p id="op-obs-offline" class="muted">Титры доступны. Для видеокадров и сцен подключите OBS.</p>
+          <div class="obs-toolbar">
+            <span id="op-studio" class="muted">Studio Mode · —</span>
+            <button type="button" id="op-reconnect">Переподключить OBS</button>
+            <a href="/#obs">Настройки</a>
+          </div>
+          <div id="op-obs-feed" hidden>
+            <p id="op-obs-snapshot-mode" class="muted" hidden>Автообновление видеокадров выключено.</p>
+            <div class="obs-frames">
+              <section>
+                <h3>Program</h3>
+                <div id="op-program-preview" class="obs-frame"><div class="operator-preview-placeholder">Ожидание кадра</div></div>
+                <div class="frame-info"><span id="op-program-scene">—</span><time id="op-program-updated">—</time></div>
+              </section>
+              <section id="op-preview-card" hidden>
+                <h3>Preview</h3>
+                <div id="op-preview-preview" class="obs-frame"><div class="operator-preview-placeholder">Ожидание кадра</div></div>
+                <div class="frame-info"><span id="op-preview-scene">—</span><time id="op-preview-updated">—</time></div>
+              </section>
+            </div>
+            <p id="op-scenes-meta" class="muted"></p>
+            <div class="button-group" id="op-scene-hotkeys"></div>
+            <button type="button" class="primary" id="op-transition" hidden>Переход в Program · T</button>
+          </div>
+          <p id="op-obs-hint" role="status"></p>
+        </details>
+      </aside>
+
+      <details class="panel history-panel" id="op-history-panel">
+        <summary>История Current</summary>
+        <ol id="op-history"></ol>
+        <div class="danger-zone">
+          <button type="button" class="danger" id="op-clean-pair" data-lock>Сбросить Current…</button>
+        </div>
+      </details>
     </div>
 
-    <div id="operator-subtab-settings" class="operator-subtab">
-      <div class="operator-settings-grid">
-        <div class="operator-card">
-          <div class="operator-card-header">
-            <div class="operator-card-title">OBS Connection</div>
-            <div class="operator-card-meta">WebSocket v5 (OBS 28+)</div>
-          </div>
-
-          <div class="operator-settings-body">
-            <div class="operator-form-row">
-              <label class="operator-label">Host</label>
-              <input class="operator-input" id="op-host" placeholder="127.0.0.1" />
-            </div>
-            <div class="operator-form-row">
-              <label class="operator-label">Port</label>
-              <input class="operator-input" id="op-port" placeholder="4455" />
-            </div>
-            <div class="operator-form-row">
-              <label class="operator-label">Password</label>
-              <input class="operator-input" id="op-password" type="password" placeholder="" />
-            </div>
-
-            <div class="operator-actions">
-              <button class="operator-btn" id="op-test-conn">Test connection</button>
-              <button class="operator-btn primary" id="op-save-settings">Save</button>
-            </div>
-
-            <div class="operator-hint" id="op-conn-hint">Заполни настройки OBS WebSocket и нажми Test connection.</div>
-          </div>
+    <dialog id="op-reset-dialog" aria-labelledby="op-reset-title">
+      <form method="dialog">
+        <h2 id="op-reset-title">Сбросить опубликованный Current?</h2>
+        <p>Заголовок и имена исчезнут. Черновик и NEXT сохранятся.</p>
+        <div class="button-group">
+          <button type="submit" value="cancel" autofocus>Отмена</button>
+          <button type="submit" value="reset" class="danger">Сбросить Current</button>
         </div>
-
-        <div class="operator-card">
-          <div class="operator-card-header">
-            <div class="operator-card-title">Screenshots</div>
-            <div class="operator-card-meta">Program / Preview</div>
-          </div>
-
-          <div class="operator-settings-body">
-            <div class="operator-form-row">
-              <label class="operator-label">Update interval (sec)</label>
-              <input class="operator-input" id="op-interval" type="number" min="1" max="10" step="1" />
-            </div>
-            <div class="operator-form-row">
-              <label class="operator-label">Quality (10..100)</label>
-              <input class="operator-input" id="op-quality" type="number" min="10" max="100" step="1" />
-            </div>
-            <div class="operator-form-row">
-              <label class="operator-label">Resolution</label>
-              <select class="operator-select" id="op-resolution">
-                <option value="1280x720">1280x720</option>
-                <option value="1920x1080">1920x1080</option>
-              </select>
-            </div>
-
-            <div class="operator-form-row">
-              <label class="operator-checkbox">
-                <input type="checkbox" id="op-preview-only-studio" />
-                Preview only if Studio Mode
-              </label>
-            </div>
-
-            <div class="operator-form-row">
-              <label class="operator-checkbox">
-                <input type="checkbox" id="op-auto-refresh" />
-                Auto-refresh screenshots
-              </label>
-            </div>
-
-            <div class="operator-actions">
-              <button class="operator-btn primary" id="op-save-screens">Save</button>
-            </div>
-
-            <div class="operator-hint" id="op-screens-hint">Скриншоты обновляются на View, если включен Auto-refresh.</div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
+      </form>
+    </dialog>
+  </main>
   <script src="/overlay-commands.js"></script>
   <script src="/operator-ui.js"></script>
+  <script src="/operator-obs.js"></script>
 </body>
 </html>

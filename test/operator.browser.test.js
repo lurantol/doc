@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const { after, before, test } = require('node:test');
 const { chromium } = require('playwright');
 const { startFixture } = require('./fixture');
@@ -7,13 +8,19 @@ let browser;
 before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser?.close(); });
 
-async function openPage(t, url) {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+async function openPage(t, url, viewport = { width: 1440, height: 900 }, configure) {
+  const page = await browser.newPage({ viewport, hasTouch: viewport.width <= 1024 });
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  page.on('response', response => {
+    const endpoint = new URL(response.url()).pathname;
+    const simulated = ['/api/operator/scenes', '/api/operator/clear', '/api/operator/set', '/api/next'];
+    if (response.status() >= 400 && !simulated.includes(endpoint)) errors.push(`${response.status()} ${endpoint}`);
+  });
   t.after(() => assert.deepEqual(errors, []));
+  await configure?.(page);
   await page.goto(url);
   return page;
 }
@@ -22,12 +29,12 @@ function waitText(page, selector, text) {
   return page.waitForFunction(([selector, text]) => document.querySelector(selector)?.textContent.includes(text), [selector, text]);
 }
 
-test('operator draft is local and both screens show the published state separately', async t => {
+test('draft selections, search and explicit title, pair and partial publications', async t => {
   const { url, get, post } = await startFixture(t);
   await post('onair/finals', { contestId: 'novice', firstNumber: 101, secondNumber: 102 });
   const original = await get('overlay-state');
   const operator = await openPage(t, url + '/operator');
-  await waitText(operator, '#op-current-title', 'Ada Test — Bea Test');
+  await waitText(operator, '#op-current-pair', 'Ada Test — Bea Test');
   await operator.selectOption('#op-division-select', 'open');
   await operator.click('[data-number="103"]');
   await waitText(operator, '#op-selected-pair', 'Open Finals: Cy Test');
@@ -43,31 +50,31 @@ test('operator draft is local and both screens show the published state separate
   assert.equal((await get('overlay-state')).leader, '');
   await operator.click('[data-number="103"]');
   await operator.click('#op-apply-leader');
-  await waitText(operator, '#op-current-title', 'Open Finals · Cy Test');
+  await waitText(operator, '#op-current-pair', 'Cy Test');
   await operator.click('[data-number="104"]');
   await operator.click('#op-apply-follower');
-  await waitText(operator, '#op-current-title', 'Cy Test — Dee Test');
+  await waitText(operator, '#op-current-pair', 'Cy Test — Dee Test');
   assert.equal((await get('overlay-state')).follower, 'Dee Test');
 
-  const main = await openPage(t, url);
-  await main.selectOption('#finals-contest-select', 'open');
-  await waitText(main, '#finals-first', 'Cy Test');
-  await main.selectOption('#finals-first', '103');
-  await main.selectOption('#finals-second', '104');
-  const refreshed = main.waitForResponse(r => r.url().endsWith('/api/participants?contestId=open'));
-  await main.click('[data-tab="live"]');
-  await refreshed;
-  await waitText(main, '#finals-preview', 'Cy Test — Dee Test');
-  assert.equal(await main.inputValue('#finals-first'), '103');
+  await operator.fill('#op-search', '103');
+  assert.equal(await operator.locator('#op-leader-list button').count(), 1);
+  assert.equal(await operator.locator('#op-follower-list button').count(), 0);
+  await operator.fill('#op-search', 'dEe test');
+  assert.equal(await operator.locator('#op-follower-list [data-number="104"]').getAttribute('aria-pressed'), 'true');
+  await operator.fill('#op-search', 'Ada');
+  await waitText(operator, '#op-leader-list', 'Совпадений нет');
+  await operator.fill('#op-search', '');
   const before = await get('overlay-state');
-  await main.selectOption('#finals-contest-select', 'novice');
-  await waitText(main, '#finals-second', 'Bea Test');
-  await main.selectOption('#finals-second', '102');
-  await waitText(main, '#finals-preview', 'Bea Test');
-  await waitText(main, '#published-current', 'Open Finals');
+  await operator.selectOption('#op-division-select', 'novice');
+  await operator.click('[data-number="101"]');
+  await operator.click('[data-number="102"]');
   assert.deepEqual(await get('overlay-state'), before);
-  await main.click('#finals-apply');
-  await waitText(main, '#finals-status', 'Current опубликован');
+  await operator.click('#op-apply-both');
+  await waitText(operator, '#op-current-pair', 'Ada Test — Bea Test');
+  await operator.click('#op-apply-title');
+  await waitText(operator, '#op-command-status', 'Current опубликован');
+  await operator.click('#op-apply-follower');
+  await waitText(operator, '#op-current-pair', 'Bea Test');
   assert.equal((await get('overlay-state')).leader, '');
   assert.equal((await get('overlay-state')).follower, 'Bea Test');
 });
@@ -111,7 +118,7 @@ test('command failures preserve drafts, suppress duplicates and reconcile lost r
   const { url, get, post } = await startFixture(t);
   await post('operator/set', { divisionId: 'novice', leaderNumber: 101, followerNumber: 102 });
   const operator = await openPage(t, url + '/operator');
-  await waitText(operator, '#op-current-title', 'Ada Test — Bea Test');
+  await waitText(operator, '#op-current-pair', 'Ada Test — Bea Test');
   await operator.click('[data-number="101"]');
   await operator.click('[data-number="102"]');
   const decline = route => route.fulfill({ status: 503, json: { error: 'Test failure' } });
@@ -119,7 +126,7 @@ test('command failures preserve drafts, suppress duplicates and reconcile lost r
   await operator.click('#op-clear');
   await waitText(operator, '#op-command-status', 'Состояние перечитано');
   assert.match(await operator.textContent('#op-selected-pair'), /Ada Test — Bea Test/);
-  assert.match(await operator.textContent('#op-current-title'), /Ada Test — Bea Test/);
+  assert.match(await operator.textContent('#op-current-pair'), /Ada Test — Bea Test/);
   await operator.unroute('**/api/operator/clear', decline);
 
   const reject = route => route.fulfill({ status: 400, json: { error: 'Test rejection' } });
@@ -152,35 +159,185 @@ test('command failures preserve drafts, suppress duplicates and reconcile lost r
   await waitText(operator, '#op-command-status', 'Состояние перечитано');
   assert.equal(sent, 1);
   assert.equal((await get('overlay-state')).leader, 'Cy Test');
-  await waitText(operator, '#op-current-title', 'Open Finals · Cy Test');
+  await waitText(operator, '#op-current-pair', 'Cy Test');
   assert.match(await operator.textContent('#op-selected-pair'), /Cy Test/);
   assert.doesNotMatch(await operator.textContent('#op-command-status'), /Current опубликован/);
   await operator.unroute('**/api/operator/set', loseResponse);
   await operator.click('#op-clear');
   await waitText(operator, '#op-command-status', 'Пара очищена');
   assert.equal((await get('overlay-state')).leader, '');
-  assert.equal(await operator.textContent('#op-selected-pair'), 'Open Finals: —');
+  assert.equal(await operator.textContent('#op-selected-pair'), 'Open Finals');
 
-  const main = await openPage(t, url);
-  await main.click('.live-subtab-btn[data-subtab="next"]');
-  await main.selectOption('#next-contest-select', 'rounds');
-  await main.getByRole('button', { name: 'Heat 2', exact: true }).click();
-  await main.route('**/api/next', reject);
-  await main.click('#next-apply');
-  await waitText(main, '#next-status', 'Команда отклонена');
-  assert.match(await main.textContent('#next-preview'), /Heat 2/);
+  await operator.selectOption('#op-next-contest', 'rounds');
+  await operator.click('#op-next-heats [data-heat="Heat 2"]');
+  await operator.route('**/api/next', reject);
+  await operator.click('#op-apply-next');
+  await waitText(operator, '#op-command-status', 'Команда отклонена');
+  assert.match(await operator.textContent('#op-next-draft'), /Heat 2/);
   assert.equal((await get('state')).nextTitle, '');
-  await main.unroute('**/api/next', reject);
+  await operator.unroute('**/api/next', reject);
   const offline = route => route.abort();
-  await main.route('**/api/next', offline);
-  await main.route('**/api/state', offline);
-  await main.click('#next-apply');
-  await waitText(main, '#next-status', 'Восстановите связь');
-  await waitText(main, '#published-next', 'Состояние недоступно');
-  assert.match(await main.textContent('#next-preview'), /Heat 2/);
-  await main.unroute('**/api/next', offline);
-  await main.unroute('**/api/state', offline);
-  await main.click('#next-apply');
-  await waitText(main, '#next-status', 'NEXT опубликован');
+  await operator.route('**/api/next', offline);
+  await operator.route('**/api/state', offline);
+  await operator.click('#op-apply-next');
+  await waitText(operator, '#op-command-status', 'Восстановите связь');
+  await waitText(operator, '#op-next-title', 'Состояние недоступно');
+  assert.match(await operator.textContent('#op-next-draft'), /Heat 2/);
+  await operator.unroute('**/api/next', offline);
+  await operator.unroute('**/api/state', offline);
+  await operator.click('#op-apply-next');
+  await waitText(operator, '#op-command-status', 'NEXT опубликован');
   assert.equal((await get('state')).nextTitle, 'NEXT: Prelims • Heat 2');
+});
+
+test('one workspace covers Heat, Special, NEXT, visibility, history and event preparation', async t => {
+  const { url, get, post } = await startFixture(t);
+  await post('onair/finals', { contestId: 'novice', firstNumber: 101, secondNumber: 102 });
+  const original = await get('overlay-state');
+  const page = await openPage(t, url + '/operator');
+  await waitText(page, '#op-obs-state', 'не подключён');
+  await page.click('[data-mode="round"]');
+  await page.selectOption('#op-round-contest', 'rounds');
+  await page.click('#op-round-heats [data-heat="Heat 2"]');
+  await waitText(page, '#op-selected-pair', 'Prelims • Heat 2');
+  assert.equal(await page.isVisible('#draft-final'), false);
+  assert.deepEqual(await get('overlay-state'), original);
+
+  await page.click('[data-mode="special"]');
+  await page.selectOption('#op-special-item', 'Demo Crew');
+  await waitText(page, '#op-selected-pair', 'Showcase · Demo Crew');
+  assert.deepEqual(await get('overlay-state'), original);
+  await page.click('#op-apply-special');
+  await waitText(page, '#op-current-pair', 'Demo Crew');
+  await page.click('[data-mode="round"]');
+  assert.equal(await page.getAttribute('#op-round-heats [data-heat="Heat 2"]', 'aria-pressed'), 'true');
+  await page.click('#op-apply-round');
+  await waitText(page, '#op-current-title', 'Heat 2');
+  assert.equal((await get('overlay-state')).follower, '');
+
+  await page.selectOption('#op-next-contest', 'rounds');
+  await page.click('#op-next-heats [data-heat="Heat 3"]');
+  await waitText(page, '#op-next-draft', 'Heat 3');
+  assert.equal((await get('state')).nextTitle, '');
+  await page.click('#op-apply-next');
+  await waitText(page, '#op-next-title', 'Heat 3');
+  await page.click('#op-hide');
+  await waitText(page, '#op-current-visibility', 'Скрыт');
+  assert.equal((await get('state')).currentTitle, '');
+  await page.click('#op-hide');
+  await waitText(page, '#op-command-status', 'Титр показан');
+  await page.click('#op-next');
+  await waitText(page, '#op-command-status', 'Нет изменений');
+  await page.click('#op-prev');
+  await waitText(page, '#op-current-visibility', 'Скрыт');
+  await page.click('#op-next');
+  await waitText(page, '#op-current-visibility', 'Опубликован');
+  assert.equal((await get('state')).nextTitle, 'NEXT: Prelims • Heat 3');
+
+  await page.click('#op-history-panel summary');
+  await waitText(page, '#op-history', 'Showcase');
+  await page.click('#op-clean-pair');
+  await page.locator('#op-reset-dialog [value=cancel]').click();
+  assert.equal((await get('state')).currentTitle, 'Prelims • Heat 2');
+  await page.click('#op-clean-pair');
+  await page.locator('#op-reset-dialog [value=reset]').click();
+  await waitText(page, '#op-current-title', 'Титр отсутствует');
+  assert.equal((await get('state')).nextTitle, 'NEXT: Prelims • Heat 3');
+  await page.click('#op-clear-next');
+  await waitText(page, '#op-next-title', 'Анонс отсутствует');
+
+  await page.getByRole('link', { name: /Подготовка мероприятия/ }).click();
+  await waitText(page, '#setup-leads', 'Ada Test');
+  assert.equal(await page.locator('#service-next-url').inputValue(), url + '/overlay.html?mode=next');
+  await page.click('[data-tab="admin"]');
+  await page.click('.admin-subtab-btn[data-subtab="import"]');
+  assert.equal(await page.isVisible('#import-file'), true);
+  await page.click('[data-tab="overlay"]');
+  assert.equal(await page.isVisible('#overlay-preview'), true);
+  await page.click('[data-tab="obs"]');
+  await page.waitForFunction(() => document.getElementById('op-host').value === '127.0.0.1');
+  await page.fill('#op-interval', '2');
+  await page.click('#op-save-screens');
+  await waitText(page, '#op-screens-hint', 'Настройки сохранены');
+  assert.equal((await get('operator/settings')).screenshotIntervalSec, 2);
+  await page.getByRole('link', { name: /Открыть эфирный пульт/ }).click();
+  assert.equal(new URL(page.url()).pathname, '/operator');
+});
+
+test('published state and first pair actions fit all four target viewports', async t => {
+  const roster = [
+    [101, 'Антон Ветров'], [102, 'Алина Чехова'], [103, 'Борис Ланской'],
+    [104, 'Дарья Мирная'], [105, 'Виктор Горин'], [106, 'Елена Сова'],
+    [107, 'Глеб Озеров'], [108, 'Ирина Белова'], [109, 'Денис Полин'], [110, 'Лидия Зорина']
+  ];
+  const { url, post } = await startFixture(t, {
+    contests: [{ id: 'novice', type: 'finals', name: 'Jack & Jill Novice · Финал' },
+      { id: 'open', type: 'finals', name: 'Jack & Jill Open · Финал' }, { id: 'rounds', type: 'rounds', name: 'Jack & Jill Intermediate · Отбор' }],
+    participants: roster.map(([number, fullName]) => ({ number, fullName, role: number % 2 ? 'lead' : 'follow' })),
+    'contest-participants': { novice: roster.map(([number]) => number), open: [103, 104, 105, 106] }
+  });
+  await post('next', { contestId: 'rounds', heatLabel: 'Heat 2' });
+  for (const [width, height] of [[1920, 1080], [1440, 900], [1024, 768], [768, 1024]]) {
+    await post('onair/finals', { contestId: 'novice', firstNumber: 101, secondNumber: 102 });
+    const page = await openPage(t, url + '/operator', { width, height });
+    await waitText(page, '#op-current-pair', 'Алина Чехова');
+    await waitText(page, '#op-obs-state', 'не подключён');
+    const before = await page.evaluate(() => ({
+      width: document.documentElement.scrollWidth,
+      bottom: document.querySelector('#op-apply-both').getBoundingClientRect().bottom
+    }));
+    assert.ok(before.width <= width, `horizontal overflow at ${width}×${height}`);
+    assert.ok(before.bottom <= height, `Publish is below the fold at ${width}×${height}: ${before.bottom}`);
+    const tap = async selector => width <= 1024 ? page.tap(selector) : page.click(selector);
+    await tap('[data-number="103"]');
+    await tap('[data-number="104"]');
+    assert.equal(await page.evaluate(() => scrollY), 0);
+    if (process.env.OPERATOR_SCREENSHOTS && width !== 1920) {
+      await page.screenshot({ path: path.join(process.env.OPERATOR_SCREENSHOTS, `operator-${width}x${height}.png`), fullPage: true });
+    }
+    await tap('#op-apply-both');
+    await waitText(page, '#op-current-pair', 'Борис Ланской — Дарья Мирная');
+    assert.equal(await page.evaluate(() => scrollY), 0);
+  }
+});
+
+test('OBS controls show studio scenes and frames using fixture HTTP responses', async t => {
+  const { url } = await startFixture(t);
+  const sceneCommands = [];
+  const page = await openPage(t, url + '/operator', undefined, async page => {
+    await page.route('**/api/operator/obs-status', route => route.fulfill({ json: {
+      connected: true, obsAvailable: true, stale: false, studioModeEnabled: true
+    } }));
+    await page.route('**/api/operator/scenes', route => route.fulfill({ json: {
+      ok: true, studioModeEnabled: true, currentProgramSceneName: 'Камера 1',
+      currentPreviewSceneName: 'Камера 2', scenes: [{ sceneName: 'Камера 1' }, { sceneName: 'Камера 2' }]
+    } }));
+    await page.route('**/api/operator/settings', route => route.fulfill({ json: {
+      screenshotIntervalSec: 1, autoRefreshScreenshots: true
+    } }));
+    await page.route(/\/api\/operator\/(program|preview)\.jpg$/, route => {
+      const scene = route.request().url().endsWith('program.jpg') ? 'Камера 1' : 'Камера 2';
+      return route.fulfill({
+        contentType: 'image/gif',
+        headers: { 'x-obs-scene': encodeURIComponent(scene) },
+        body: Buffer.from('R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=', 'base64')
+      });
+    });
+    await page.route('**/api/operator/switch-scene', route => {
+      sceneCommands.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.route('**/api/operator/transition', route => route.fulfill({ json: { ok: true } }));
+  });
+  await waitText(page, '#op-studio', 'вкл.');
+  await waitText(page, '#op-program-scene', 'Камера 1');
+  await waitText(page, '#op-preview-scene', 'Камера 2');
+  assert.match(await page.textContent('#op-program-updated'), /\d/);
+  const switched = page.waitForResponse(response => response.url().endsWith('/switch-scene'));
+  await page.getByRole('button', { name: /2 · Камера 2/ }).click();
+  await switched;
+  assert.deepEqual(sceneCommands, [{ sceneName: 'Камера 2', target: 'preview' }]);
+  const transition = page.waitForResponse(response => response.url().endsWith('/transition'));
+  await page.click('#op-transition');
+  assert.equal((await transition).status(), 200);
 });

@@ -7,7 +7,12 @@ async function startFixture(t, snapshots = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'overlay-test-'));
   let server;
   t.after(async () => {
-    if (server?.listening) await new Promise(resolve => server.close(resolve));
+    if (server?.listening) {
+      await new Promise(resolve => {
+        server.close(resolve);
+        server.closeAllConnections();
+      });
+    }
     fs.rmSync(directory, { recursive: true, force: true });
   });
 

@@ -2,21 +2,21 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <title>Overlay Control</title>
+  <title>Подготовка мероприятия · Overlay Control</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <div class="topbar">
     <div class="topbar-left">
-      <div class="brand">Overlay Control</div>
+      <div class="brand">Подготовка мероприятия</div>
+      <a class="preparation-live-link" href="/operator">Открыть эфирный пульт ↗</a>
 
       <div class="tabs">
-        <button class="tab-btn active" data-tab="live">Эфир</button>
-        <button class="tab-btn" data-tab="setup">Настройка конкурсов</button>
-        <button class="tab-btn" data-tab="admin">Админ</button>
-        <button class="tab-btn" data-tab="overlay">Browser Overlay</button>
-        <button class="tab-btn" data-tab="operator">Operator Mode</button>
+        <button class="tab-btn active" data-tab="setup">Участники и составы</button>
+        <button class="tab-btn" data-tab="admin">Номинации и импорт</button>
+        <button class="tab-btn" data-tab="overlay">Оформление</button>
+        <button class="tab-btn" data-tab="obs">Настройки OBS</button>
       </div>
     </div>
 
@@ -41,158 +41,7 @@
     </div>
   </div>
 
-  <div id="tab-live" class="tab-content active">
-    <div class="subtabs">
-      <button class="live-subtab-btn active" data-subtab="finals">Финалы</button>
-      <button class="live-subtab-btn" data-subtab="rounds">Отборы</button>
-      <button class="live-subtab-btn" data-subtab="special">Special</button>
-      <button class="live-subtab-btn" data-subtab="next">NEXT</button>
-    </div>
-
-    <div class="panel">
-      <div>Опубликовано · Current: <strong id="published-current">—</strong></div>
-      <div>Опубликовано · NEXT: <strong id="published-next">—</strong></div>
-    </div>
-
-    <div id="live-subtab-finals" class="live-subtab-content active">
-      <h2>Эфир - Финалы</h2>
-
-      <div class="panel">
-        <h3>Черновик</h3>
-
-        <div class="row">
-          <label>Финал:</label>
-          <select id="finals-contest-select"></select>
-        </div>
-
-        <div class="columns">
-<div class="col">
-            <h4>Лидер</h4>
-            <select id="finals-first" size="10"></select>
-          </div>
-<div class="col">
-            <h4>Фолловер</h4>
-            <select id="finals-second" size="10"></select>
-          </div>
-        </div>
-
-        <div class="row">
-          <label class="checkbox-inline">
-            <input type="checkbox" id="finals-no-pair">
-            Только заголовок
-          </label>
-        </div>
-
-        <div class="row">
-          <div id="finals-preview" class="preview"></div>
-        </div>
-
-        <div class="row">
-          <button id="finals-apply">Применить в эфир</button>
-          <button id="onair-reset">Сбросить эфир</button>
-        </div>
-
-        <div id="finals-status" class="status" role="status"></div>
-      </div>
-    </div>
-
-    <div id="live-subtab-rounds" class="live-subtab-content">
-      <h2>Эфир - Отборы</h2>
-
-      <div class="panel">
-        <h3>Черновик</h3>
-
-        <div class="row">
-          <label>Отбор:</label>
-          <select id="rounds-contest-select"></select>
-        </div>
-
-        <div class="row">
-          <label>HEAT:</label>
-          <div id="round-buttons" class="button-row"></div>
-          <button class="small-btn" id="rounds-clear-heat" title="Убрать HEAT">Без HEAT</button>
-        </div>
-
-        <div class="row">
-          <div id="rounds-preview" class="preview"></div>
-        </div>
-
-        <div class="row">
-          <button id="rounds-apply">Применить в эфир</button>
-          <button id="onair-reset-2">Сбросить эфир</button>
-        </div>
-
-        <div id="rounds-status" class="status" role="status"></div>
-      </div>
-    </div>
-
-    <div id="live-subtab-special" class="live-subtab-content">
-      <h2>Эфир - Special</h2>
-
-      <div class="panel">
-        <h3>Черновик</h3>
-
-        <div class="row">
-          <label>Special:</label>
-          <select id="special-select"></select>
-        </div>
-
-        <div class="row">
-  <label>Участник/команда:</label>
-  <select id="special-item-select"></select>
-</div>
-
-<div class="row">
-  <label class="checkbox-inline">
-    <input type="checkbox" id="special-no-pair">
-    Без пары
-  </label>
-</div>
-
-<div class="row">
-  <div id="special-preview" class="preview"></div>
-</div>
-
-        <div class="row">
-          <button id="special-apply">Применить в эфир</button>
-          <button id="onair-reset-3">Сбросить эфир</button>
-        </div>
-
-        <div id="special-status" class="status" role="status"></div>
-      </div>
-    </div>
-
-    <div id="live-subtab-next" class="live-subtab-content">
-      <h2>NEXT</h2>
-
-      <div class="panel">
-        <h3>Черновик NEXT</h3>
-        <div class="row">
-          <label>Следующая номинация:</label>
-          <select id="next-contest-select"></select>
-        </div>
-
-        <div class="row" id="next-heat-row">
-          <label>HEAT (только для отборов):</label>
-          <div id="next-round-buttons" class="button-row"></div>
-          <button class="small-btn" id="next-clear-heat" title="Убрать HEAT">Без HEAT</button>
-        </div>
-
-        <div class="row">
-          <div id="next-preview" class="preview"></div>
-        </div>
-
-        <div class="row">
-          <button id="next-apply">Применить NEXT</button>
-          <button id="next-reset">Сбросить NEXT</button>
-        </div>
-
-        <div id="next-status" class="status" role="status"></div>
-      </div>
-    </div>
-  </div>
-
-  <div id="tab-setup" class="tab-content">
+  <div id="tab-setup" class="tab-content active">
     <h2>Настройка конкурсов</h2>
 
     <div class="row">
@@ -465,18 +314,86 @@
     </div>
   </div>
 
-  <div id="tab-operator" class="tab-content">
-    <h2>Operator Mode</h2>
-    <p class="hint">Operator screen is available at <code>/operator</code> (iPad friendly). This tab embeds it inline.</p>
-    <div class="row">
-      <a class="operator-btn secondary" href="/operator" target="_blank" rel="noopener">Open in new tab</a>
-    </div>
-    <div style="width:100%;height:80vh;background:rgba(0,0,0,0.15);border-radius:12px;overflow:hidden;">
-      <iframe src="/operator" style="width:100%;height:100%;border:0;"></iframe>
-    </div>
+  <div id="tab-obs" class="tab-content">
+    <h2>Настройки OBS</h2>
+      <div class="operator-settings-grid">
+        <div class="operator-card">
+          <div class="operator-card-header">
+            <div class="operator-card-title">Подключение OBS</div>
+            <div class="operator-card-meta">WebSocket v5 (OBS 28+)</div>
+          </div>
+
+          <div class="operator-settings-body">
+            <div class="operator-form-row">
+              <label class="operator-label" for="op-host">Адрес</label>
+              <input class="operator-input" id="op-host" placeholder="127.0.0.1" />
+            </div>
+            <div class="operator-form-row">
+              <label class="operator-label" for="op-port">Порт</label>
+              <input class="operator-input" id="op-port" placeholder="4455" />
+            </div>
+            <div class="operator-form-row">
+              <label class="operator-label" for="op-password">Пароль</label>
+              <input class="operator-input" id="op-password" type="password" placeholder="" />
+            </div>
+
+            <div class="operator-actions">
+              <button class="operator-btn" id="op-test-conn">Проверить подключение</button>
+              <button class="operator-btn primary" id="op-save-settings">Сохранить</button>
+            </div>
+
+            <div class="operator-hint" id="op-conn-hint">Укажите адрес и параметры OBS WebSocket.</div>
+          </div>
+        </div>
+
+        <div class="operator-card">
+          <div class="operator-card-header">
+            <div class="operator-card-title">Видеокадры OBS</div>
+            <div class="operator-card-meta">Program / Preview</div>
+          </div>
+
+          <div class="operator-settings-body">
+            <div class="operator-form-row">
+              <label class="operator-label" for="op-interval">Интервал обновления, с</label>
+              <input class="operator-input" id="op-interval" type="number" min="1" max="10" step="1" />
+            </div>
+            <div class="operator-form-row">
+              <label class="operator-label" for="op-quality">Качество (10–100)</label>
+              <input class="operator-input" id="op-quality" type="number" min="10" max="100" step="1" />
+            </div>
+            <div class="operator-form-row">
+              <label class="operator-label" for="op-resolution">Разрешение</label>
+              <select class="operator-select" id="op-resolution">
+                <option value="1280x720">1280x720</option>
+                <option value="1920x1080">1920x1080</option>
+              </select>
+            </div>
+
+            <div class="operator-form-row">
+              <label class="operator-checkbox">
+                <input type="checkbox" id="op-preview-only-studio" />
+                Preview только в Studio Mode
+              </label>
+            </div>
+
+            <div class="operator-form-row">
+              <label class="operator-checkbox">
+                <input type="checkbox" id="op-auto-refresh" />
+                Обновлять видеокадры автоматически
+              </label>
+            </div>
+
+            <div class="operator-actions">
+              <button class="operator-btn primary" id="op-save-screens">Сохранить</button>
+            </div>
+
+            <div class="operator-hint" id="op-screens-hint"></div>
+          </div>
+        </div>
+      </div>
   </div>
 
-  <script src="overlay-commands.js"></script>
+  <script src="obs-settings.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
