@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-async function startFixture(t, snapshots = {}, { legacyNext } = {}) {
+async function startFixture(t, snapshots = {}, { legacyNext, empty = false } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'overlay-test-'));
   let server;
   async function stop() {
@@ -20,7 +20,9 @@ async function startFixture(t, snapshots = {}, { legacyNext } = {}) {
   });
 
   const root = path.join(__dirname, '..');
-  fs.copyFileSync(path.join(root, 'server.js'), path.join(directory, 'server.js'));
+  for (const name of ['server.js', 'project-files.js', 'project-store.js', 'event-project.js']) {
+    fs.copyFileSync(path.join(root, name), path.join(directory, name));
+  }
   fs.cpSync(path.join(root, 'public'), path.join(directory, 'public'), { recursive: true });
   const modules = path.dirname(path.dirname(require.resolve('express/package.json')));
   fs.symlinkSync(modules, path.join(directory, 'node_modules'), 'junction');
@@ -44,6 +46,7 @@ async function startFixture(t, snapshots = {}, { legacyNext } = {}) {
     ...snapshots
   };
   for (const [name, value] of Object.entries(data)) {
+    if (empty && name !== 'operator-settings') continue;
     fs.writeFileSync(path.join(directory, 'data', name + '.json'), JSON.stringify(value));
   }
 
@@ -54,7 +57,7 @@ async function startFixture(t, snapshots = {}, { legacyNext } = {}) {
   let url;
   const serverPath = path.join(directory, 'server.js');
   async function start() {
-    delete require.cache[serverPath];
+    for (const name of ['server.js', 'project-store.js', 'event-project.js']) delete require.cache[path.join(directory, name)];
     server = require(serverPath).listen(0, '127.0.0.1');
     await once(server, 'listening');
     url = `http://127.0.0.1:${server.address().port}`;
@@ -68,6 +71,7 @@ async function startFixture(t, snapshots = {}, { legacyNext } = {}) {
   await start();
 
   return {
+    directory,
     get url() { return url; },
     restart: async () => { await stop(); await start(); },
     text: name => fs.readFileSync(path.join(directory, 'out', name + '.txt'), 'utf8'),

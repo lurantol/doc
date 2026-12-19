@@ -182,3 +182,8 @@ button[aria-pressed="true"]:hover:not(:disabled) {
 .shortcut-hint { margin-top: .5rem; }
 .queue-body { display: grid; gap: .5rem; margin-top: .65rem; }
 #op-next-special-row { margin-top: .65rem; }
+
+.project-identity { display:flex; align-items:center; gap:.6rem; min-width:0; }
+.project-identity img { width:42px; height:42px; object-fit:contain; border-radius:5px; }
+.project-notice { margin-bottom:.75rem; padding:.65rem; border:1px solid var(--amber); color:var(--amber); }
+.workspace-header .project-identity { border-left:3px solid var(--event-brand, var(--accent)); padding-left:.55rem; }

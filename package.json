@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/overlay.test.js",
+    "test": "node --test test/overlay.test.js test/projects.test.js",
     "test:browser": "node --test test/operator.browser.test.js"
   },
   "dependencies": {

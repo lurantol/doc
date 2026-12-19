@@ -41,6 +41,9 @@
   const elPairTail = document.getElementById('pair-tail');
   const elPairFollower = document.getElementById('pair-follower');
 
+  const previewProject = preview ? qs.get('project') : '';
+  let styleProject;
+  let styledAt = 0;
   let settings = null;
   let lastApplyId = null;
   let reading = false;
@@ -137,12 +140,23 @@
     if (mode !== 'next') setVisible(elPair, Boolean(leader || follower));
   }
 
-  async function loadOverlaySettings() {
+  async function loadOverlaySettings(project, signal) {
+    const suffix = project ? '?project=' + encodeURIComponent(project) : '';
+
     try {
-      const res = await fetch('/api/overlay-settings', { cache: 'no-store' });
+      const res = await fetch('/api/overlay-settings' + suffix, { cache: 'no-store', signal });
       if (!res.ok) return;
       const s = await res.json();
+      if (project !== styleProject) {
+        for (const property of ['title-font-family', 'pair-font-family', 'title-size', 'pair-size', 'title-pair-gap', 'title-color', 'pair-color']) {
+          document.documentElement.style.removeProperty('--' + property);
+        }
+        document.getElementById('overlay-fonts').href = '/fonts/fonts.css' + suffix;
+        styleProject = project;
+        lastApplyId = null;
+      }
       settings = s;
+      styledAt = Date.now();
 
       if (s && typeof s === 'object') {
         if (s.titleFontFamily) document.documentElement.style.setProperty('--title-font-family', String(s.titleFontFamily));
@@ -165,6 +179,7 @@
     const timeout = setTimeout(() => controller.abort(), 5000);
     try {
       if (preview) {
+        if (Date.now() - styledAt >= 1000) await loadOverlaySettings(previewProject || '', controller.signal);
         render({
           hidden: false,
           title: mode === 'next' ? 'NEXT' : 'Jack & Jill All Star Finals',
@@ -182,6 +197,12 @@
       const state = await res.json();
       if (!state || typeof state !== 'object') return;
 
+      const project = res.headers.get('X-Event-Project') || '';
+      if (project !== styleProject || Date.now() - styledAt >= 1000) {
+        await loadOverlaySettings(project, controller.signal);
+      }
+      // A project switch can arrive with the same local publication revision.
+      if (project !== styleProject) return;
       if (mode === 'next') {
         render({ title: state.nextTitle });
         return;
@@ -201,10 +222,8 @@
   }
 
   function start() {
-    loadOverlaySettings().finally(() => tick());
+    tick();
     setInterval(tick, Math.max(100, Math.min(2000, interval)));
-    // Refresh settings periodically (OBS browser source caches styles hard)
-    setInterval(loadOverlaySettings, 1000);
   }
 
   start();

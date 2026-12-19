@@ -118,13 +118,13 @@ const importSamplePre = document.getElementById('import-sample');
 async function loadContests() {
   // Some browsers (notably Safari) may cache GET responses aggressively.
   // These endpoints are dynamic during a live event, so we force fresh data.
-  const res = await fetch(apiBase + '/api/contests?type=all', { cache: 'no-store' });
+  const res = await EventContext.fetch(apiBase + '/api/contests?type=all', { cache: 'no-store' });
   contestsAll = await res.json();
   finalsContests = contestsAll.filter(c => c.type === 'finals');
 }
 
 async function loadSpecials() {
-  const res = await fetch(apiBase + '/api/specials', { cache: 'no-store' });
+  const res = await EventContext.fetch(apiBase + '/api/specials', { cache: 'no-store' });
   specialsAll = await res.json();
   if (!Array.isArray(specialsAll)) specialsAll = [];
 }
@@ -187,7 +187,7 @@ function fillSpecialList() {
 }
 
 async function loadRoundButtons() {
-  const res = await fetch(apiBase + '/api/round-buttons', { cache: 'no-store' });
+  const res = await EventContext.fetch(apiBase + '/api/round-buttons', { cache: 'no-store' });
   let roundButtons = await res.json();
   if (!Array.isArray(roundButtons) || roundButtons.length === 0) roundButtons = ['Heat 1', 'Heat 2', 'Heat 3', 'Heat 4'];
   roundButtonsInput.value = roundButtons.join(', ');
@@ -241,7 +241,7 @@ if (copyNextUrlBtn) {
 
 /** Setup (contest participants subset) */
 async function loadAllParticipantsForSetup() {
-  const res = await fetch(apiBase + '/api/participants', { cache: 'no-store' });
+  const res = await EventContext.fetch(apiBase + '/api/participants', { cache: 'no-store' });
   return await res.json();
 }
 
@@ -257,7 +257,7 @@ async function refreshSetup() {
   setupFollowsDiv.replaceChildren();
   let savedSet = null; // null = not set yet
   try {
-    const r = await fetch(apiBase + `/api/contest-participants?contestId=${encodeURIComponent(contestId)}`, { cache: 'no-store' });
+    const r = await EventContext.fetch(apiBase + `/api/contest-participants?contestId=${encodeURIComponent(contestId)}`, { cache: 'no-store' });
     if (r.ok) {
       const d = await r.json();
       if (Array.isArray(d.participantNumbers)) savedSet = new Set(d.participantNumbers.map(Number));
@@ -311,7 +311,7 @@ document.getElementById('save-contest-btn').addEventListener('click', async () =
 
   setText('status-setup', 'Сохранение...');
   try {
-    const res = await fetch(apiBase + '/api/contest-participants', {
+    const res = await EventContext.fetch(apiBase + '/api/contest-participants', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ contestId, participantNumbers: nums })
@@ -331,7 +331,7 @@ addContestBtn.addEventListener('click', async () => {
   if (!name) { setText('status-admin', 'Введите название'); return; }
   setText('status-admin', 'Добавление...');
   try {
-    const res = await fetch(apiBase + '/api/contests', {
+    const res = await EventContext.fetch(apiBase + '/api/contests', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, type })
@@ -373,7 +373,7 @@ function beginEditSpecial(id) {
 async function deleteSpecial(id) {
   setText('special-admin-status', 'Удаление...');
   try {
-    const res = await fetch(apiBase + '/api/specials/' + encodeURIComponent(id), { method: 'DELETE' });
+    const res = await EventContext.fetch(apiBase + '/api/specials/' + encodeURIComponent(id), { method: 'DELETE' });
     const data = await res.json();
     if (!res.ok) { setText('special-admin-status', 'Ошибка: ' + (data.error || 'unknown')); return; }
     setText('special-admin-status', 'Удалено');
@@ -392,7 +392,7 @@ specialAddBtn.addEventListener('click', async () => {
   if (items.length < 1) { setText('special-admin-status', 'Нужно хотя бы 1 участник/команда'); return; }
   setText('special-admin-status', 'Добавление...');
   try {
-    const res = await fetch(apiBase + '/api/specials', {
+    const res = await EventContext.fetch(apiBase + '/api/specials', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, items })
@@ -416,7 +416,7 @@ specialUpdateBtn.addEventListener('click', async () => {
   if (items.length < 1) { setText('special-admin-status', 'Нужно хотя бы 1 участник/команда'); return; }
   setText('special-admin-status', 'Сохранение...');
   try {
-    const res = await fetch(apiBase + '/api/specials/' + encodeURIComponent(specialEditId), {
+    const res = await EventContext.fetch(apiBase + '/api/specials/' + encodeURIComponent(specialEditId), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, items })
@@ -450,7 +450,7 @@ importPreviewBtn.addEventListener('click', async () => {
   form.append('file', file);
 
   try {
-    const res = await fetch(apiBase + '/api/import/participants/preview', { method: 'POST', body: form });
+    const res = await EventContext.fetch(apiBase + '/api/import/participants/preview', { method: 'POST', body: form });
     const data = await res.json();
     if (!res.ok) { setText('import-status', 'Ошибка: ' + (data.error || 'unknown')); return; }
 
@@ -494,7 +494,7 @@ importConfirmBtn.addEventListener('click', async () => {
 
   setText('import-status', 'Импорт...');
   try {
-    const res = await fetch(apiBase + '/api/import/participants/confirm', {
+    const res = await EventContext.fetch(apiBase + '/api/import/participants/confirm', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token: importToken, numberColumn, nameColumn, leaderParity: importLeaderParity() })
@@ -516,7 +516,7 @@ saveRoundButtonsBtn.addEventListener('click', async () => {
   const buttons = parseCommaList(roundButtonsInput.value);
   setText('round-buttons-status', 'Сохранение...');
   try {
-    const res = await fetch(apiBase + '/api/round-buttons', {
+    const res = await EventContext.fetch(apiBase + '/api/round-buttons', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ buttons })
@@ -534,7 +534,7 @@ saveRoundButtonsBtn.addEventListener('click', async () => {
 async function loadOverlayFontsUI() {
   if (!overlayTitleFontSelect || !overlayPairFontSelect) return;
   try {
-    const res = await fetch(apiBase + '/api/fonts', { cache: 'no-store' });
+    const res = await EventContext.fetch(apiBase + '/api/fonts', { cache: 'no-store' });
     if (!res.ok) return;
     const data = await res.json();
     const fonts = Array.isArray(data.fonts) ? data.fonts : [];
@@ -563,7 +563,7 @@ async function loadOverlayFontsUI() {
 async function loadOverlaySettingsUI() {
   if (!overlayTitleFontSelect || !overlayPairFontSelect) return;
   try {
-    const res = await fetch(apiBase + '/api/overlay-settings', { cache: 'no-store' });
+    const res = await EventContext.fetch(apiBase + '/api/overlay-settings', { cache: 'no-store' });
     if (!res.ok) return;
     const s = await res.json();
 
@@ -626,7 +626,7 @@ if (overlaySaveBtn) {
 
       };
 
-      const res = await fetch(apiBase + '/api/overlay-settings', {
+      const res = await EventContext.fetch(apiBase + '/api/overlay-settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -638,7 +638,7 @@ if (overlaySaveBtn) {
 
       // Force refresh preview iframe immediately
       if (overlayPreviewFrame) {
-        const base = '/overlay.html?mode=current&preview=1&hideEmpty=0';
+        const base = overlayPreviewFrame.src.split('&t=')[0];
         overlayPreviewFrame.src = base + `&t=${Date.now()}`;
       }
     } catch {
@@ -658,7 +658,7 @@ if (overlayFontUploadBtn) {
     try {
       const fd = new FormData();
       fd.append('font', file);
-      const res = await fetch(apiBase + '/api/fonts/upload', { method: 'POST', body: fd });
+      const res = await EventContext.fetch(apiBase + '/api/fonts/upload', { method: 'POST', body: fd });
       const data = await res.json();
       if (!res.ok) {
         setText('overlay-status', 'Ошибка: ' + (data.error || 'upload failed'));
@@ -694,5 +694,10 @@ async function fullRefresh() {
 // Init
 (async function init() {
   fillServiceLinks();
+  const context = await EventContext.ready;
+  if (!context) return;
+  const preview = new URL(overlayPreviewFrame.src);
+  preview.searchParams.set('project', context.project.id);
+  overlayPreviewFrame.src = preview;
   await fullRefresh();
 })();

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Проекты мероприятий · Overlay Control</title>
+  <link rel="stylesheet" href="/operator.css">
+  <link rel="stylesheet" href="/projects.css">
+</head>
+<body>
+  <main class="workspace projects-page">
+    <header class="workspace-header">
+      <h1>Проекты мероприятий</h1>
+      <div class="button-group"><a class="button" id="projects-last" hidden>Продолжить подготовку</a><a class="button" id="projects-operator" href="/operator" hidden>Открыть эфирный пульт</a></div>
+    </header>
+    <div class="project-toolbar">
+      <button type="button" class="primary" id="project-new">Создать проект</button>
+      <label class="button import-button">Импортировать проект<input type="file" id="project-import" accept=".json,application/json"></label>
+      <p id="projects-live" class="muted"></p>
+    </div>
+    <p id="projects-status" class="project-message" role="status"></p>
+    <section aria-labelledby="projects-title">
+      <h2 id="projects-title">Мероприятия</h2>
+      <ul class="project-list" id="project-list"></ul>
+    </section>
+    <details class="panel project-archive" id="projects-archive" hidden>
+      <summary>Архив</summary>
+      <ul class="project-list" id="archived-list"></ul>
+    </details>
+    <dialog id="project-editor" aria-labelledby="project-editor-title">
+      <form id="project-form">
+        <h2 id="project-editor-title">Новый проект</h2>
+        <label>Название<input name="name" maxlength="120" required autofocus></label>
+        <label>Описание<textarea name="description" rows="2" maxlength="2000"></textarea></label>
+        <div class="fields">
+          <label>Начало<input type="date" name="startDate"></label>
+          <label>Окончание<input type="date" name="endDate"></label>
+        </div>
+        <label>Статус<select name="status"><option value="draft">Черновик</option><option value="prepared">Подготовлено</option><option value="completed">Завершено</option></select></label>
+        <div class="fields">
+          <label>Основной цвет<input type="color" name="primaryColor" value="#9ce3ce"></label>
+          <label>Дополнительный цвет<input type="color" name="secondaryColor" value="#146454"></label>
+        </div>
+        <label>Логотип · PNG, JPEG или WebP, до 2 МБ<input type="file" name="logo" accept="image/png,image/jpeg,image/webp"></label>
+        <label class="check" id="remove-logo-row" hidden><input type="checkbox" name="removeLogo">Убрать текущий логотип</label>
+        <p id="project-form-status" role="status"></p>
+        <div class="button-group">
+          <button type="submit" class="primary">Сохранить</button>
+          <button type="button" id="project-editor-close">Отмена</button>
+        </div>
+      </form>
+    </dialog>
+  </main>
+  <script src="/overlay-commands.js"></script>
+  <script src="/projects.js"></script>
+</body>
+</html>

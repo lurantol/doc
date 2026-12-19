@@ -16,13 +16,13 @@
   const hintEl = $('op-conn-hint');
 
   async function apiGet(url) {
-    const r = await fetch(url, { cache: 'no-store' });
+    const r = await EventContext.fetch(url, { cache: 'no-store' });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return await r.json();
   }
 
   async function apiPost(url, body) {
-    const r = await fetch(url, {
+    const r = await EventContext.fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body || {})

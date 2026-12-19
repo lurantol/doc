@@ -4,7 +4,8 @@ const OverlayCommands = (() => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5000);
     try {
-      const response = await fetch(url, { cache: 'no-store', ...options, signal: controller.signal });
+      const fetchForPage = typeof EventContext === 'undefined' ? fetch : EventContext.fetch;
+      const response = await fetchForPage(url, { cache: 'no-store', ...options, signal: controller.signal });
       if (!response.ok) {
         const body = await response.json().catch(() => null);
         const error = new Error(body?.error || `HTTP ${response.status}`);

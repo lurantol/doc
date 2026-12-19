@@ -754,3 +754,7 @@ body.studio-off .operator-grid.operator-grid-v4 {
 #tab-event [data-state="error"] { color: #962326; }
 #tab-event [data-state="warning"] { color: #835514; }
 #tab-event [data-state="success"] { color: #176444; }
+
+.project-identity { display:flex; align-items:center; gap:.5rem; border-left:3px solid var(--event-brand-secondary, #146454); padding-left:.55rem; }
+.project-identity img { width:42px; height:42px; object-fit:contain; border-radius:5px; }
+.project-notice { padding:.65rem; color:#835514; }

@@ -9,7 +9,8 @@
 <body>
   <div class="topbar">
     <div class="topbar-left">
-      <div class="brand">Подготовка мероприятия</div>
+      <div class="brand project-identity"><img id="project-logo" alt="" hidden><span id="project-name">Подготовка мероприятия</span></div>
+      <a class="preparation-live-link" href="/">Проекты</a>
       <a class="preparation-live-link" href="/operator">Открыть эфирный пульт ↗</a>
 
       <div class="tabs">
@@ -42,6 +43,7 @@
     </div>
   </div>
 
+  <p id="project-notice" class="project-notice" role="status" hidden></p>
   <div id="tab-setup" class="tab-content active">
     <h2>Настройка конкурсов</h2>
 
@@ -424,6 +426,7 @@
     </section>
   </div>
 
+  <script src="/project-context.js" data-view="prepare"></script>
   <script src="overlay-commands.js"></script>
   <script src="obs-settings.js"></script>
   <script src="app.js"></script>

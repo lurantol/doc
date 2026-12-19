@@ -175,7 +175,7 @@
 
     if (!box) return;
 
-    const r = await fetch(url, { cache: 'no-store' });
+    const r = await EventContext.fetch(url, { cache: 'no-store' });
     if (r.status === 204) {
       // Preview endpoint returns 204 when Studio Mode is OFF.
       // Program should ideally never be 204, but handle defensively.

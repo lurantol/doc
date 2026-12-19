@@ -9,9 +9,11 @@
 <body>
   <main class="workspace">
     <header class="workspace-header">
-      <h1>Эфирный пульт</h1>
-      <a class="button" href="/">Подготовка мероприятия ↗</a>
+      <h1 class="project-identity"><img id="project-logo" alt="" hidden><span id="project-name">Эфирный пульт</span></h1>
+      <div class="button-group"><a class="button" data-project-prep href="/prepare">Подготовка ↗</a><a class="button" href="/">Проекты</a></div>
     </header>
+
+    <div id="project-notice" class="project-notice" role="status" hidden></div>
 
     <section class="published" aria-label="Опубликованное состояние">
       <article class="published-current">
@@ -147,7 +149,7 @@
           <div class="obs-toolbar">
             <span id="op-studio" class="muted">Studio Mode · —</span>
             <button type="button" id="op-reconnect">Переподключить OBS</button>
-            <a href="/#obs">Настройки</a>
+            <a data-project-prep href="/prepare#obs">Настройки</a>
           </div>
           <div id="op-obs-feed" hidden>
             <p id="op-obs-snapshot-mode" class="muted" hidden>Автообновление видеокадров выключено.</p>
@@ -191,6 +193,7 @@
       </form>
     </dialog>
   </main>
+  <script src="/project-context.js" data-view="operator"></script>
   <script src="/overlay-commands.js"></script>
   <script src="/operator-ui.js"></script>
   <script src="/operator-obs.js"></script>

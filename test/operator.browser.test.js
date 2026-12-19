@@ -246,7 +246,7 @@ test('one workspace covers Heat, Special, NEXT, visibility, history and event pr
   await page.click('#op-clear-next');
   await waitText(page, '#op-next-title', 'Анонс отсутствует');
 
-  await page.getByRole('link', { name: /Подготовка мероприятия/ }).click();
+  await page.getByRole('link', { name: /^Подготовка/ }).click();
   await waitText(page, '#setup-leads', 'Ada Test');
   assert.equal(await page.locator('#service-next-url').inputValue(), url + '/overlay.html?mode=next');
   await page.click('[data-tab="admin"]');
@@ -395,7 +395,7 @@ test('ordered Heat navigation and shortcuts change only the draft; NEXT loads st
 test('preparation edits the optional queue; using it on the portrait pult does not publish', async t => {
   const fixture = await startFixture(t, { 'round-buttons': ['Heat 4', 'Heat 1', 'Heat 9'] });
   const { url, get } = fixture;
-  const prep = await openPage(t, url + '/#event');
+  const prep = await openPage(t, url + '/prepare#event');
   await prep.selectOption('#event-block', 'finals:novice');
   await prep.getByRole('button', { name: 'Добавить в очередь' }).click();
   await prep.selectOption('#event-block', 'rounds:rounds');
@@ -446,4 +446,89 @@ test('preparation edits the optional queue; using it on the portrait pult does n
   await waitText(prep, '#event-queue-status', 'Очередь сохранена');
   assert.equal((await get('event-queue')).entries.length, 2);
   assert.equal((await get('state')).nextTitle, 'NEXT: Showcase · Demo Crew');
+});
+
+test('project manager separates preparation, active sources and stale operator tabs', async t => {
+  const { url, post } = await startFixture(t);
+  await post('onair/finals', { contestId: 'novice', firstNumber: 101, secondNumber: 102 });
+  await post('next', { contestId: 'open' });
+  const old = await openPage(t, url + '/operator', { width: 1024, height: 768 });
+  await waitText(old, '#op-current-pair', 'Ada Test — Bea Test');
+  const currentSource = await openPage(t, url + '/overlay.html?mode=current&interval=100');
+  const nextSource = await openPage(t, url + '/overlay.html?mode=next&interval=100');
+  await waitText(currentSource, '#title', 'Novice Finals');
+  await waitText(nextSource, '#title', 'NEXT: Open Finals');
+  const manager = await openPage(t, url, { width: 1440, height: 900 });
+  await waitText(manager, '#projects-live', 'Исходное мероприятие');
+  await manager.click('#project-new');
+  await manager.locator('[name=name]').fill('Festival B Browser');
+  await manager.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await manager.waitForURL(/\/prepare\?project=/);
+  const preparationUrl = manager.url();
+  const prep = await openPage(t, preparationUrl, { width: 768, height: 1024 });
+  await waitText(prep, '#project-name', 'Festival B Browser');
+  await prep.click('[data-tab="admin"]');
+  await prep.locator('#new-contest-name').fill('Browser B Finals');
+  await prep.locator('#new-contest-type').selectOption('finals');
+  await prep.click('#add-contest-btn');
+  await waitText(prep, '#contest-list', 'Browser B Finals');
+  assert.equal(await currentSource.textContent('#title'), 'Novice Finals');
+  assert.equal(await nextSource.textContent('#title'), 'NEXT: Open Finals');
+  assert.match(await old.textContent('#op-current-title'), /Novice Finals/);
+  assert.equal(await prep.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+  await manager.getByRole('link', { name: 'Проекты', exact: true }).click();
+  const row = manager.locator('.project-card').filter({ hasText: 'Festival B Browser' });
+  manager.once('dialog', dialog => dialog.dismiss());
+  await row.getByRole('button', { name: 'Назначить эфирным' }).click();
+  assert.match(await manager.textContent('#projects-live'), /Исходное мероприятие/);
+  manager.once('dialog', dialog => dialog.accept());
+  await row.getByRole('button', { name: 'Назначить эфирным' }).click();
+  await waitText(manager, '#projects-live', 'Festival B Browser');
+  await waitText(old, '#project-notice', 'Этот пульт больше не управляет эфиром');
+  await currentSource.waitForFunction(() => document.querySelector('#title').classList.contains('hidden'));
+  await nextSource.waitForFunction(() => document.querySelector('#title').classList.contains('hidden'));
+  await old.click('#op-clear');
+  await waitText(old, '#op-command-status', 'Команда отклонена');
+  assert.match(await old.textContent('#op-current-title'), /Novice Finals/);
+
+  await manager.click('#projects-operator');
+  await waitText(manager, '#project-name', 'Festival B Browser');
+  await waitText(manager, '#op-division-select', 'Browser B Finals');
+  await manager.click('#op-apply-title');
+  await waitText(currentSource, '#title', 'Browser B Finals');
+
+  await prep.getByRole('link', { name: 'Проекты', exact: true }).click();
+  const original = prep.locator('.project-card').filter({ hasText: 'Исходное мероприятие' });
+  prep.once('dialog', dialog => dialog.accept());
+  await original.getByRole('button', { name: 'Назначить эфирным' }).click();
+  await waitText(prep, '#projects-live', 'Исходное мероприятие');
+  await waitText(currentSource, '#title', 'Novice Finals');
+  await waitText(nextSource, '#title', 'NEXT: Open Finals');
+  await waitText(manager, '#project-notice', 'Этот пульт больше не управляет эфиром');
+  await old.click('#op-clear');
+  await waitText(old, '#op-command-status', 'Команда отклонена');
+  assert.match(await currentSource.textContent('#title'), /Novice Finals/);
+});
+
+test('manager can edit, archive, duplicate and restore a project on a portrait viewport', async t => {
+  const { url, post } = await startFixture(t);
+  await post('projects', { name: 'Editable Browser Fixture' });
+  const page = await openPage(t, url, { width: 768, height: 1024 });
+  const card = page.locator('.project-card').filter({ hasText: 'Editable Browser Fixture' });
+  await card.getByRole('button', { name: 'Изменить' }).click();
+  await page.locator('[name=description]').fill('Описание фестиваля');
+  await page.locator('[name=startDate]').fill('2027-04-04');
+  await page.locator('[name=status]').selectOption('prepared');
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await card.getByText('Подготовлено', { exact: true }).waitFor();
+  await card.getByRole('button', { name: 'Архивировать' }).click();
+  await page.locator('#projects-archive summary').click();
+  const archived = page.locator('#archived-list .project-card').filter({ hasText: 'Editable Browser Fixture' });
+  await archived.getByRole('button', { name: 'Дублировать' }).click();
+  await waitText(page, '#project-list', 'Editable Browser Fixture (копия)');
+  await archived.getByRole('button', { name: 'Восстановить' }).click();
+  await page.locator('#project-list .project-card').getByText('Editable Browser Fixture', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await waitText(page, '#projects-live', 'Исходное мероприятие');
 });
