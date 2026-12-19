@@ -57,6 +57,8 @@ const specialsPath = path.join(dataDir, 'specials.json');
 const overlaySettingsPath = path.join(dataDir, 'overlay-settings.json');
 const overlayStatePath = path.join(dataDir, "overlay-state.json");
 const historyPath = path.join(dataDir, "history.json");
+const eventQueuePath = path.join(dataDir, 'event-queue.json');
+const nextBlockPath = path.join(dataDir, 'next-block.json');
 
 
 const operatorSettingsPath = path.join(dataDir, 'operator-settings.json');
@@ -81,6 +83,8 @@ let contests = []; // [{id, name, type: 'finals'|'rounds'}]
 let contestParticipants = {}; // { contestId: [numbers...] }
 let roundButtons = []; // ['Heat 1', 'Heat 2', ...]
 let specials = []; // [{id, name, items:[...] }]
+let eventQueue = [];
+let publishedNext = null;
 
 // Browser Overlay appearance (font/size/color)
 let overlaySettings = {
@@ -398,11 +402,15 @@ function initData() {
     }
     contestParticipants[cid] = arr.map(Number).filter(n => Number.isFinite(n));
   }
-  roundButtons = loadJson(roundsButtonsPath, ['Heat 1', 'Heat 2', 'Heat 3', 'Heat 4']);
+  const savedHeats = loadJson(roundsButtonsPath, ['Heat 1', 'Heat 2', 'Heat 3', 'Heat 4']);
+  roundButtons = Array.isArray(savedHeats) ? savedHeats.filter(heat => typeof heat === 'string' && heat.trim()) : [];
   const rawSpecials = loadJson(specialsPath, []);
   specials = Array.isArray(rawSpecials)
     ? rawSpecials.map(normalizeSpecial).filter(Boolean)
     : [];
+  const queue = loadJson(eventQueuePath, []);
+  eventQueue = Array.isArray(queue) ? queue : [];
+  publishedNext = loadJson(nextBlockPath, null);
   // If we migrated anything, persist new shape to disk.
   saveJson(specialsPath, specials);
 
@@ -719,6 +727,82 @@ function buildSpecialTitle(name) {
   return `${name || ''}`.trim();
 }
 
+function describeEventBlock(input) {
+  const { type, id, heat = '', item = '' } = input || {};
+  const block = { type, id };
+  if (!id || typeof id !== 'string' || typeof heat !== 'string' || typeof item !== 'string') {
+    return { block, title: 'Неизвестный блок', issue: 'Неверный формат блока.' };
+  }
+  if (type === 'special') {
+    const special = specialById(id);
+    return {
+      block: { ...block, item },
+      title: [special?.name || id, item].filter(Boolean).join(' · '),
+      issue: !special ? 'Тип Special удалён.' : item && !special.items.includes(item) ? 'Выступающий удалён из Special.' : ''
+    };
+  }
+  const contest = contestById(id);
+  if (type === 'rounds') block.heat = heat;
+  const validContest = ['rounds', 'finals'].includes(type) && contest?.type === type;
+  return {
+    block,
+    title: buildTitle(contest?.name || id, block.heat, false),
+    issue: !validContest ? 'Номинация недоступна.' : block.heat && !roundButtons.includes(block.heat) ? 'Heat удалён из списка.' : ''
+  };
+}
+
+function savePublishedNext(title, block) {
+  const snapshot = block ? { title, block } : null;
+  saveJson(nextBlockPath, snapshot);
+  writeFile(nextTitleFile, title);
+  publishedNext = snapshot;
+}
+
+function eventReadiness() {
+  const issues = [];
+  const add = (level, message) => issues.push({ level, message });
+  if (!contests.length && !specials.length) add('critical', 'Нет номинаций и Special.');
+  else if (!contests.length) add('info', 'В каталоге есть только Special.');
+  const finals = contests.filter(contest => contest.type === 'finals');
+  if (finals.length && !participants.length) add('critical', 'Участники для финалов не импортированы.');
+  for (const final of finals) {
+    const roster = getParticipantsForContest(final.id);
+    if (!roster.length) add('warning', `${final.name}: состав пуст, доступен только заголовок.`);
+    else if (!roster.some(person => person.role === 'lead') || !roster.some(person => person.role === 'follow')) {
+      add('warning', `${final.name}: в составе отсутствуют лидеры или фолловеры.`);
+    }
+  }
+  if (contests.some(contest => contest.type === 'rounds') && !roundButtons.length) {
+    add('warning', 'Для отборов не настроены Heat. Можно опубликовать только номинацию.');
+  }
+  for (const special of specials) {
+    if (!special.items.length) add('warning', `${special.name}: список выступающих пуст.`);
+  }
+  eventQueue.forEach((block, index) => {
+    const entry = describeEventBlock(block);
+    if (entry.issue) add('warning', `Очередь, блок ${index + 1} (${entry.title}): ${entry.issue}`);
+  });
+  if (!eventQueue.length) add('info', 'Очередь не задана. Доступно ручное управление.');
+  try {
+    fs.accessSync(fs.existsSync(outDir) ? outDir : __dirname, fs.constants.W_OK);
+    for (const file of [currentTitleFile, currentPairFile, nextTitleFile]) {
+      if (fs.existsSync(file)) fs.accessSync(file, fs.constants.R_OK | fs.constants.W_OK);
+    }
+    add('info', 'Файловый вывод Text Source доступен на сервере.');
+  } catch {
+    add('critical', 'Нет доступа для записи файлов Text Source.');
+  }
+  try {
+    for (const asset of ['overlay.html', 'overlay.js', 'overlay.css']) {
+      fs.accessSync(path.join(__dirname, 'public', asset), fs.constants.R_OK);
+    }
+    add('info', 'Файлы Browser Source доступны на сервере.');
+  } catch {
+    add('critical', 'Файлы Browser Source недоступны на сервере.');
+  }
+  return issues;
+}
+
 function normalizeSpecial(s) {
   // Backward compatibility:
   // - previously: { id, name, info, teams: [...] }
@@ -812,13 +896,35 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 // API: current overlay state (for Browser Source)
 app.get('/api/state', (req, res) => {
+  const nextTitle = readTextFileSafe(nextTitleFile);
+  const nextBlock = nextTitle && publishedNext?.title === nextTitle ? publishedNext.block : null;
   res.json({
     currentTitle: readTextFileSafe(currentTitleFile),
     currentPair: readTextFileSafe(currentPairFile),
-    nextTitle: readTextFileSafe(nextTitleFile),
+    nextTitle,
+    nextBlock,
+    nextIssue: nextBlock ? describeEventBlock(nextBlock).issue : '',
     updatedAt: Date.now()
   });
 });
+
+app.get('/api/event-queue', (req, res) => res.json({ entries: eventQueue.map(describeEventBlock) }));
+
+app.post('/api/event-queue', (req, res) => {
+  const { blocks } = req.body ?? {};
+  if (!Array.isArray(blocks) || blocks.length > 200) {
+    return res.status(400).json({ error: 'Передайте список из 0–200 блоков.' });
+  }
+  const entries = Array.from(blocks, describeEventBlock);
+  const invalid = entries.findIndex(entry => entry.issue);
+  if (invalid !== -1) return res.status(400).json({ error: `Блок ${invalid + 1}: ${entries[invalid].issue}` });
+  const queue = entries.map(entry => entry.block);
+  saveJson(eventQueuePath, queue);
+  eventQueue = queue;
+  res.json({ ok: true, entries });
+});
+
+app.get('/api/event-readiness', (req, res) => res.json({ issues: eventReadiness() }));
 
 // API: overlay appearance settings (for Browser Source)
 app.get('/api/overlay-settings', (req, res) => {
@@ -1221,16 +1327,23 @@ app.post('/api/onair/special', (req, res) => {
   res.json({ ok: true });
 });
 
-// APPLY NEXT (any contest type, heat only for rounds)
+// Legacy contest payloads still work. Special uses a separate, optional payload.
 app.post('/api/next', (req, res) => {
-  const { contestId, heatLabel } = req.body;
+  const { contestId, heatLabel, specialId, itemText } = req.body ?? {};
+  if (specialId && !contestId) {
+    const entry = describeEventBlock({ type: 'special', id: specialId, item: itemText ?? '' });
+    if (entry.issue) return res.status(400).json({ error: entry.issue });
+    savePublishedNext('NEXT: ' + entry.title, entry.block);
+    return res.json({ ok: true });
+  }
   if (!contestId) return res.status(400).json({ error: 'contestId required' });
 
   const contest = contestById(contestId);
   if (!contest) return res.status(400).json({ error: 'invalid contestId' });
 
-  const heat = (contest.type === 'rounds' && heatLabel) ? String(heatLabel) : null;
-  writeFile(nextTitleFile, buildTitle(contest.name, heat, true));
+  const heat = (contest.type === 'rounds' && heatLabel) ? String(heatLabel) : '';
+  const block = contest.type === 'rounds' ? { type: 'rounds', id: contest.id, heat } : { type: 'finals', id: contest.id };
+  savePublishedNext(buildTitle(contest.name, heat, true), block);
 
   res.json({ ok: true });
 });
@@ -1252,7 +1365,7 @@ app.post('/api/reset/onair', (req, res) => {
   res.json({ ok: true });
 });
 app.post('/api/reset/next', (req, res) => {
-  writeFile(nextTitleFile, '');
+  savePublishedNext('', null);
   res.json({ ok: true });
 });
 

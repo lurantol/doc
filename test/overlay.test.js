@@ -87,3 +87,61 @@ test('Heat, Special, visibility and NEXT keep the existing Text Source outputs i
   assert.equal(text('next_title'), '');
   assert.equal(text('current_title'), 'Showcase');
 });
+
+test('structured NEXT and queue order survive a restart and surface deleted references', async t => {
+  const fixture = await startFixture(t, { 'round-buttons': ['Heat 4', 'Heat 1', 'Heat 9'] },
+    { legacyNext: 'NEXT: Prelims • Heat 4' });
+  const { get, post, text } = fixture;
+  const legacy = await get('state');
+  assert.equal(legacy.nextTitle, 'NEXT: Prelims • Heat 4');
+  assert.equal(legacy.nextBlock, null);
+  assert.deepEqual((await get('event-queue')).entries, []);
+
+  const round = { type: 'rounds', id: 'rounds', heat: 'Heat 9' };
+  const show = { type: 'special', id: 'show', item: 'Demo Crew' };
+  const final = { type: 'finals', id: 'open' };
+  const original = await get('overlay-state');
+  assert.equal((await post('event-queue', { blocks: [final, round, show] })).status, 200);
+  assert.equal((await post('event-queue', { blocks: [show, final, round] })).status, 200);
+  assert.equal((await post('event-queue', { blocks: [{ ...round, heat: 'Heat 2' }] })).status, 400);
+  await post('next', { contestId: 'rounds', heatLabel: 'Heat 4' });
+  assert.deepEqual((await get('state')).nextBlock, { ...round, heat: 'Heat 4' });
+  await post('next', { specialId: show.id, itemText: show.item });
+  await fixture.restart();
+  assert.equal(text('next_title'), 'NEXT: Showcase · Demo Crew');
+  assert.deepEqual((await get('state')).nextBlock, show);
+  assert.deepEqual((await get('event-queue')).entries.map(entry => entry.block), [show, final, round]);
+
+  assert.ok((await fetch(fixture.url + '/api/specials/show', { method: 'DELETE' })).ok);
+  const stale = (await get('event-queue')).entries[0];
+  assert.match(stale.issue, /удалён/);
+  assert.match((await get('state')).nextIssue, /удалён/);
+  const report = (await get('event-readiness')).issues;
+  assert.ok(report.some(check => check.level === 'warning' && /Очередь, блок 1/.test(check.message)));
+  assert.equal((await post('event-queue', { blocks: [final, round] })).status, 200);
+  assert.equal((await get('event-queue')).entries.length, 2);
+  assert.equal(text('next_title'), 'NEXT: Showcase · Demo Crew');
+  assert.deepEqual(await get('overlay-state'), original);
+  await post('reset/next');
+  await fixture.restart();
+  assert.equal((await get('state')).nextBlock, null);
+  assert.equal(text('next_title'), '');
+});
+
+test('readiness reports missing catalogs and incomplete event data without blocking publication', async t => {
+  const empty = await startFixture(t, { contests: [], specials: [], participants: [] });
+  assert.ok((await empty.get('event-readiness')).issues.some(check => check.level === 'critical' && /Нет номинаций/.test(check.message)));
+
+  const { get, post } = await startFixture(t, {
+    'contest-participants': { novice: [101] },
+    'round-buttons': [],
+    specials: [{ id: 'show', name: 'Showcase', items: [] }]
+  });
+  const { issues } = await get('event-readiness');
+  const warnings = issues.filter(issue => issue.level === 'warning').map(issue => issue.message).join(' ');
+  for (const message of [/Novice Finals.*фолловеры/, /Open Finals.*состав пуст/, /не настроены Heat/, /Showcase.*пуст/]) {
+    assert.match(warnings, message);
+  }
+  assert.ok(issues.some(issue => issue.level === 'info' && /Browser Source/.test(issue.message)));
+  assert.equal((await post('onair/rounds', { contestId: 'rounds' })).status, 200);
+});

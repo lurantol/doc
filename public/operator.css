@@ -174,3 +174,11 @@ button[aria-pressed="true"]:hover:not(:disabled) {
 @media (max-width: 1150px) {
   .participant-list { max-height: 142px; }
 }
+
+.next-transfer { margin-left: auto; }
+.workflow-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .7rem; margin-top: .65rem; }
+.workflow-navigation .muted { font-variant-numeric: tabular-nums; }
+.workflow-navigation button:disabled, .queue-body button:disabled { cursor: default; }
+.shortcut-hint { margin-top: .5rem; }
+.queue-body { display: grid; gap: .5rem; margin-top: .65rem; }
+#op-next-special-row { margin-top: .65rem; }

@@ -10,6 +10,9 @@
   const solo = $('op-without-pair');
   const allRoles = $('op-all-roles');
   const specialItem = $('op-special-item');
+  const nextSpecial = $('op-next-special');
+  const nextTransfer = $('op-load-published-next');
+  const queuePanel = $('op-event-queue');
   const draft = { leader: null, follower: null, roundHeat: '', nextHeat: '' };
   let mode = 'final';
   let finals = [];
@@ -17,6 +20,10 @@
   let specials = [];
   let heats = [];
   let current = null;
+  let publishedNext = null;
+  let queue = [];
+  let queueIndex = 0;
+  let queueRequest = 0;
   let reading = false;
   let publishedRequest = 0;
 
@@ -25,9 +32,19 @@
     select.value = items.some(item => item.id === initial) ? initial : '';
   }
 
-  function renderSpecial() {
-    const special = specials.find(item => item.id === specialSelect.value);
-    specialItem.replaceChildren(new Option('Только заголовок', ''), ...(special?.items || []).map(name => new Option(name, name)));
+  function renderSpecial(select, id) {
+    const special = specials.find(item => item.id === id);
+    select.replaceChildren(new Option('Только заголовок', ''), ...(special?.items || []).map(name => new Option(name, name)));
+  }
+
+  function specialNextId() {
+    return nextSelect.value.startsWith('special:') ? nextSelect.value.slice('special:'.length) : '';
+  }
+
+  function renderNextSpecial() {
+    const id = specialNextId();
+    $('op-next-special-row').hidden = !id;
+    renderSpecial(nextSpecial, id);
   }
 
   async function loadCatalogs() {
@@ -40,14 +57,18 @@
     const [finalData, contestData, roundData, specialData] = responses.map(response => response.value);
     finals = finalData?.finals || [];
     contests = contestData || [];
-    heats = roundData?.length ? roundData : ['Heat 1', 'Heat 2', 'Heat 3', 'Heat 4'];
+    heats = Array.isArray(roundData) ? [...new Set(roundData.filter(heat => typeof heat === 'string' && heat.trim()))] : [];
     specials = specialData || [];
     const rounds = contests.filter(contest => contest.type === 'rounds');
     fillSelect(finalSelect, finals, 'Выберите финал', finals[0]?.id);
     fillSelect(roundSelect, rounds, 'Выберите отбор', rounds[0]?.id);
-    fillSelect(nextSelect, contests, 'Выберите номинацию');
+    fillSelect(nextSelect, [
+      ...contests,
+      ...specials.map(item => ({ id: 'special:' + item.id, name: item.name }))
+    ], 'Выберите номинацию или Special');
     fillSelect(specialSelect, specials, 'Выберите тип Special', specials[0]?.id);
-    renderSpecial();
+    renderSpecial(specialItem, specialSelect.value);
+    renderNextSpecial();
     renderParticipants();
     renderHeats();
     renderDraft();
@@ -107,9 +128,33 @@
         button.dataset.heat = heat;
         button.setAttribute('aria-pressed', draft[key] === heat);
         button.textContent = heat || 'Без Heat';
+        button.disabled = key === 'roundHeat' ? !roundSelect.value : !nextIsRound;
         return button;
       }));
     }
+    renderHeatNavigation();
+  }
+
+  function renderHeatNavigation() {
+    const index = heats.indexOf(draft.roundHeat);
+    $('op-heat-prev').disabled = !roundSelect.value || index <= 0;
+    $('op-heat-next').disabled = !roundSelect.value || index >= heats.length - 1;
+    $('op-heat-position').textContent = !roundSelect.value ? 'Выберите отбор' :
+      index >= 0 ? `${draft.roundHeat} · ${index + 1} из ${heats.length}` :
+      heats.length ? `Без Heat · в списке ${heats.length}` : 'Heat не настроены';
+  }
+
+  function chooseHeat(group, key, heat) {
+    draft[key] = heat;
+    for (const choice of group.querySelectorAll('button')) choice.setAttribute('aria-pressed', choice.dataset.heat === heat);
+    renderHeatNavigation();
+    renderDraft();
+  }
+
+  function stepHeat(direction) {
+    if (commands.pending || mode !== 'round' || !roundSelect.value) return;
+    const index = heats.indexOf(draft.roundHeat) + direction;
+    if (index >= 0 && index < heats.length) chooseHeat($('op-round-heats'), 'roundHeat', heats[index]);
   }
 
   function renderDraft() {
@@ -125,9 +170,9 @@
     $('op-selected-pair').textContent = title;
     $('op-apply-both').textContent = solo.checked ? 'Опубликовать соло' : 'Опубликовать пару';
     const name = nextSelect.value && nextSelect.selectedOptions[0].textContent;
-    $('op-next-draft').textContent = name
-      ? 'NEXT: ' + [name, draft.nextHeat].filter(Boolean).join(' • ')
-      : 'Выберите номинацию';
+    const specialId = specialNextId();
+    $('op-next-draft').textContent = name ? 'NEXT: ' + [name, specialId ? nextSpecial.value : draft.nextHeat]
+      .filter(Boolean).join(specialId ? ' · ' : ' • ') : 'Выберите номинацию или Special';
   }
 
   function clearPicks() {
@@ -150,6 +195,85 @@
     renderDraft();
   }
 
+  function loadBlock(block, target) {
+    if (!block || commands.pending) return;
+    const { type, id, heat = '', item = '' } = block;
+    const valid = type === 'special'
+      ? specials.some(special => special.id === id && (!item || special.items.includes(item)))
+      : contests.some(contest => contest.id === id && contest.type === type) &&
+        (type !== 'rounds' || !heat || heats.includes(heat));
+    if (!valid) return warning('Блок недоступен в текущих каталогах. Выберите данные вручную или обновите страницу.');
+    if (target === 'next') {
+      nextSelect.value = type === 'special' ? 'special:' + id : id;
+      draft.nextHeat = type === 'rounds' ? heat : '';
+      renderNextSpecial();
+      nextSpecial.value = item;
+      renderHeats();
+      renderDraft();
+    } else if (type === 'finals') {
+      finalSelect.value = id;
+      clearPicks();
+      setMode('final');
+    } else if (type === 'rounds') {
+      roundSelect.value = id;
+      draft.roundHeat = heat;
+      renderHeats();
+      setMode('round');
+    } else {
+      specialSelect.value = id;
+      renderSpecial(specialItem, id);
+      specialItem.value = item;
+      setMode('special');
+    }
+    OverlayCommands.setStatus(status, target === 'next' ? 'Подготовлен черновик NEXT.' : 'Подготовлен черновик Current.', 'neutral');
+    // Keep the draft in view when the action was reached further down the portrait layout.
+    const editor = $(target === 'next' ? 'next-editor' : 'draft');
+    const bounds = editor.getBoundingClientRect();
+    const barBottom = document.querySelector('.published').getBoundingClientRect().bottom;
+    if (bounds.top < barBottom || bounds.top > innerHeight - 100) editor.scrollIntoView({ block: 'start' });
+  }
+
+  function renderQueue() {
+    const selected = queue[queueIndex];
+    const next = queue[queueIndex + 1];
+    queuePanel.hidden = !queue.length;
+    if (!selected) return;
+    $('op-queue-selected').textContent = `${queueIndex + 1} из ${queue.length} · ${selected.title}${selected.issue ? ' · ' + selected.issue : ''}`;
+    $('op-queue-next-block').textContent = next ? `Далее: ${next.title}${next.issue ? ' · ' + next.issue : ''}` : 'Последний блок';
+    $('op-queue-prev').disabled = queueIndex === 0;
+    $('op-queue-next').disabled = !next;
+    $('op-queue-current').disabled = Boolean(selected.issue);
+    $('op-queue-announcement').disabled = Boolean(selected.issue);
+  }
+
+  async function loadQueue() {
+    const requestId = ++queueRequest;
+    try {
+      const { entries } = await OverlayCommands.request('/api/event-queue');
+      if (requestId !== queueRequest) return;
+      const former = queue[queueIndex]?.block;
+      const identity = JSON.stringify(former);
+      const unchanged = JSON.stringify(entries[queueIndex]?.block) === identity;
+      queue = entries;
+      if (!unchanged) {
+        const previousIndex = entries.findIndex(entry => JSON.stringify(entry.block) === identity);
+        queueIndex = previousIndex === -1 ? 0 : previousIndex;
+      }
+      renderQueue();
+    } catch {
+      if (requestId !== queueRequest) return;
+      queue = [];
+      renderQueue();
+    }
+  }
+
+  function stepQueue(direction) {
+    const index = queueIndex + direction;
+    if (commands.pending || !queue[index]) return;
+    queueIndex = index;
+    renderQueue();
+  }
+
   function showStateBadge(id, text, state) {
     OverlayCommands.setStatus($(id), text, state);
   }
@@ -170,6 +294,12 @@
       !current ? 'Нет данных' : current.hidden ? 'Скрыт' : current.title || pair ? 'Опубликован' : 'Пусто',
       !current || current.hidden ? 'warning' : current.title || pair ? 'success' : 'neutral');
     const next = nextResponse.value;
+    publishedNext = next?.nextIssue ? null : next?.nextBlock;
+    nextTransfer.hidden = !publishedNext;
+    $('op-next-legacy').hidden = !next?.nextTitle || Boolean(publishedNext);
+    $('op-next-legacy').textContent = next?.nextIssue
+      ? `Анонс нельзя перенести. ${next.nextIssue}`
+      : 'У опубликованного анонса есть только текст. Опубликуйте его заново из номинации для переноса в Current.';
     $('op-next-title').textContent = next ? (next.nextTitle.replace(/^NEXT: /, '') || 'Анонс отсутствует') : 'Состояние недоступно';
     showStateBadge('op-next-visibility', !next ? 'Нет данных' : next.nextTitle ? 'Опубликован' : 'Пусто',
       !next ? 'warning' : next.nextTitle ? 'success' : 'neutral');
@@ -241,17 +371,16 @@
     $(id).addEventListener('click', event => {
       const button = event.target.closest('button[data-heat]');
       if (!button || commands.pending) return;
-      draft[key] = button.dataset.heat;
-      for (const choice of button.parentElement.querySelectorAll('button')) choice.setAttribute('aria-pressed', choice === button);
-      renderDraft();
+      chooseHeat(button.parentElement, key, button.dataset.heat);
     });
   }
 
   finalSelect.addEventListener('change', () => { clearPicks(); renderDraft(); });
   roundSelect.addEventListener('change', () => { draft.roundHeat = ''; renderHeats(); renderDraft(); });
-  nextSelect.addEventListener('change', () => { draft.nextHeat = ''; renderHeats(); renderDraft(); });
-  specialSelect.addEventListener('change', () => { renderSpecial(); renderDraft(); });
+  nextSelect.addEventListener('change', () => { draft.nextHeat = ''; renderNextSpecial(); renderHeats(); renderDraft(); });
+  specialSelect.addEventListener('change', () => { renderSpecial(specialItem, specialSelect.value); renderDraft(); });
   specialItem.addEventListener('change', renderDraft);
+  nextSpecial.addEventListener('change', renderDraft);
   search.addEventListener('input', renderParticipants);
   allRoles.addEventListener('change', renderParticipants);
   solo.addEventListener('change', renderDraft);
@@ -276,15 +405,17 @@
     } });
   });
   $('op-apply-next').addEventListener('click', () => {
-    if (!nextSelect.value) return warning('Выберите номинацию для NEXT.');
-    publish('next', 'NEXT опубликован.', { channel: 'next', payload: { contestId: nextSelect.value, heatLabel: draft.nextHeat } });
+    if (!nextSelect.value) return warning('Выберите номинацию или Special для NEXT.');
+    const specialId = specialNextId();
+    const payload = specialId ? { specialId, itemText: nextSpecial.value } : { contestId: nextSelect.value, heatLabel: draft.nextHeat };
+    publish('next', 'NEXT опубликован.', { channel: 'next', payload });
   });
   $('op-clear-next').addEventListener('click', () => publish('reset/next', 'NEXT очищен.', { channel: 'next' }));
 
   $('op-modal-cancel').addEventListener('click', () => {
     if (mode === 'final') { finalSelect.value = ''; clearPicks(); }
     else if (mode === 'round') { roundSelect.value = ''; draft.roundHeat = ''; renderHeats(); }
-    else { specialSelect.value = ''; renderSpecial(); }
+    else { specialSelect.value = ''; renderSpecial(specialItem, ''); }
     renderDraft();
     OverlayCommands.setStatus(status, 'Черновик сброшен.', 'neutral');
   });
@@ -307,6 +438,29 @@
     if (dialog.returnValue === 'reset') publish('operator/reset-all', 'Current очищен.');
   });
   $('op-history-panel').addEventListener('toggle', refreshHistory);
+  $('op-heat-prev').addEventListener('click', () => stepHeat(-1));
+  $('op-heat-next').addEventListener('click', () => stepHeat(1));
+  nextTransfer.addEventListener('click', () => loadBlock(publishedNext, 'current'));
+  $('op-queue-prev').addEventListener('click', () => stepQueue(-1));
+  $('op-queue-next').addEventListener('click', () => stepQueue(1));
+  for (const [id, target] of [['op-queue-current', 'current'], ['op-queue-announcement', 'next']]) {
+    $(id).addEventListener('click', () => {
+      const entry = queue[queueIndex];
+      if (entry && !entry.issue) loadBlock(entry.block, target);
+    });
+  }
+  queuePanel.addEventListener('toggle', () => { if (queuePanel.open) loadQueue(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadQueue(); });
+  document.addEventListener('keydown', event => {
+    if (mode !== 'round' || commands.pending || event.defaultPrevented || event.repeat || event.isComposing ||
+        !event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey ||
+        event.target.closest?.('input, textarea, select, button, [contenteditable], [role="textbox"]') ||
+        document.querySelector('dialog[open]')) return;
+    const direction = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!direction) return;
+    event.preventDefault();
+    stepHeat(direction);
+  });
 
   async function poll() {
     if (commands.pending || reading || document.hidden) return;
@@ -315,6 +469,7 @@
   }
 
   loadCatalogs();
+  loadQueue();
   poll();
   setInterval(poll, 1500);
 })();

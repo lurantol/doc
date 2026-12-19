@@ -20,7 +20,9 @@
         <p id="op-current-pair" class="published-pair" hidden></p>
       </article>
       <article class="published-next">
-        <div class="state-label"><a href="#next-editor">NEXT</a><span id="op-next-visibility" class="chip">Загрузка</span></div>
+        <div class="state-label"><a href="#next-editor">NEXT</a><span id="op-next-visibility" class="chip">Загрузка</span>
+          <button type="button" class="next-transfer" id="op-load-published-next" data-lock hidden>В черновик Current</button>
+        </div>
         <p id="op-next-title">—</p>
       </article>
       <div class="command-bar">
@@ -64,7 +66,13 @@
 
         <div id="draft-round" hidden>
           <label>Номинация<select id="op-round-contest" data-lock></select></label>
+          <div class="workflow-navigation">
+            <button type="button" id="op-heat-prev" data-lock>← Предыдущий Heat</button>
+            <div class="muted" id="op-heat-position" aria-live="polite"></div>
+            <button type="button" id="op-heat-next" data-lock>Следующий Heat →</button>
+          </div>
           <fieldset><legend>Heat</legend><div class="button-group" id="op-round-heats"></div></fieldset>
+          <p class="muted shortcut-hint">Клавиши: <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>↑</kbd>/<kbd>↓</kbd> меняют Heat в черновике отбора.</p>
         </div>
 
         <div id="draft-special" hidden>
@@ -108,12 +116,30 @@
           <div class="section-header"><h2 id="next-title">Черновик NEXT</h2></div>
           <label>Следующая номинация<select id="op-next-contest" data-lock></select></label>
           <fieldset id="op-next-heat-row" hidden><legend>Heat</legend><div class="button-group" id="op-next-heats"></div></fieldset>
+          <label id="op-next-special-row" hidden>Выступающий или команда<select id="op-next-special" data-lock></select></label>
+          <p class="muted shortcut-hint" id="op-next-legacy" hidden>У опубликованного анонса есть только текст. Опубликуйте его заново из номинации для переноса в Current.</p>
           <div class="next-review"><div class="state-label">Текст анонса</div><p id="op-next-draft">Выберите номинацию</p></div>
           <div class="button-group">
             <button type="button" id="op-apply-next" class="primary" data-lock>Опубликовать NEXT</button>
             <button type="button" id="op-clear-next" data-lock>Очистить NEXT</button>
           </div>
         </section>
+
+        <details class="panel" id="op-event-queue" hidden>
+          <summary>Очередь блоков</summary>
+          <div class="queue-body">
+            <p id="op-queue-selected" aria-live="polite"></p>
+            <p class="muted" id="op-queue-next-block"></p>
+            <div class="button-group">
+              <button type="button" id="op-queue-prev" data-lock>← Предыдущий блок</button>
+              <button type="button" id="op-queue-next" data-lock>Следующий блок →</button>
+            </div>
+            <div class="button-group">
+              <button type="button" id="op-queue-current" data-lock>В черновик Current</button>
+              <button type="button" id="op-queue-announcement" data-lock>В черновик NEXT</button>
+            </div>
+          </div>
+        </details>
 
         <details class="panel obs-panel" open>
           <summary><span>Управление OBS</span><span id="op-obs-pill" class="chip">OBS · <span id="op-obs-state">проверка</span></span></summary>

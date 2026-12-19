@@ -746,3 +746,11 @@ body.studio-off .operator-grid.operator-grid-v4 {
   color: #12392e;
   font-weight: 700;
 }
+
+#event-queue-fields { display: grid; gap: .4rem; max-width: 32rem; margin: .65rem 0; }
+#event-queue-fields select, #event-queue-list button, #event-save-queue, #event-refresh-readiness { min-height: 36px; }
+#event-queue-list li { margin-bottom: .6rem; }
+#event-queue-list li > div { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .2rem; }
+#tab-event [data-state="error"] { color: #962326; }
+#tab-event [data-state="warning"] { color: #835514; }
+#tab-event [data-state="success"] { color: #176444; }

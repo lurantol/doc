@@ -17,6 +17,7 @@
         <button class="tab-btn" data-tab="admin">Номинации и импорт</button>
         <button class="tab-btn" data-tab="overlay">Оформление</button>
         <button class="tab-btn" data-tab="obs">Настройки OBS</button>
+        <button class="tab-btn" data-tab="event">Очередь и готовность</button>
       </div>
     </div>
 
@@ -393,7 +394,39 @@
       </div>
   </div>
 
+  <div id="tab-event" class="tab-content">
+    <h2>Очередь и готовность мероприятия</h2>
+    <section class="panel" aria-labelledby="event-queue-title">
+      <h3 id="event-queue-title">Очередь блоков</h3>
+      <p>Очередь необязательна. Сохранённые блоки доступны на пульте для загрузки в черновик.</p>
+      <form id="event-queue-form">
+        <fieldset id="event-queue-fields" disabled>
+          <label for="event-block">Номинация или Special</label>
+          <select id="event-block" required></select>
+          <div id="event-detail-row" hidden>
+            <label id="event-detail-label" for="event-detail">Heat</label>
+            <select id="event-detail"></select>
+          </div>
+          <p id="event-block-preview" class="preview"></p>
+          <button type="submit">Добавить в очередь</button>
+        </fieldset>
+      </form>
+      <ol id="event-queue-list"></ol>
+      <p id="event-queue-empty">Очередь пуста.</p>
+      <button type="button" id="event-save-queue" disabled>Сохранить очередь</button>
+      <p id="event-queue-status" class="status" role="status"></p>
+    </section>
+    <section class="panel" aria-labelledby="event-readiness-title">
+      <h3 id="event-readiness-title">Проверка готовности</h3>
+      <button type="button" id="event-refresh-readiness">Обновить проверку</button>
+      <p id="event-readiness-status" class="status" role="status"></p>
+      <div id="event-readiness-results"></div>
+    </section>
+  </div>
+
+  <script src="overlay-commands.js"></script>
   <script src="obs-settings.js"></script>
   <script src="app.js"></script>
+  <script src="event-prep.js"></script>
 </body>
 </html>

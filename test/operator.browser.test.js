@@ -341,3 +341,109 @@ test('OBS controls show studio scenes and frames using fixture HTTP responses', 
   await page.click('#op-transition');
   assert.equal((await transition).status(), 200);
 });
+
+test('ordered Heat navigation and shortcuts change only the draft; NEXT loads structured data', async t => {
+  const { url, get, post } = await startFixture(t, { 'round-buttons': ['Heat 4', 'Heat 1', 'Heat 9'] },
+    { legacyNext: 'NEXT: Prelims • Heat 9' });
+  await post('onair/finals', { contestId: 'novice', firstNumber: 101, secondNumber: 102 });
+  const original = await get('overlay-state');
+  const page = await openPage(t, url + '/operator', { width: 1024, height: 768 });
+  await waitText(page, '#op-next-title', 'Heat 9');
+  assert.equal(await page.isVisible('#op-load-published-next'), false);
+  assert.equal(await page.isVisible('#op-event-queue'), false);
+  await page.click('[data-mode="round"]');
+  assert.equal(await page.isDisabled('#op-heat-prev'), true);
+  await page.click('#op-heat-next');
+  await waitText(page, '#op-heat-position', 'Heat 4 · 1 из 3');
+  assert.equal(await page.isDisabled('#op-heat-prev'), true);
+  await page.click('#op-heat-next');
+  await waitText(page, '#op-heat-position', 'Heat 1 · 2 из 3');
+  await page.click('#op-round-heats [data-heat="Heat 9"]');
+  assert.equal(await page.isDisabled('#op-heat-next'), true);
+  await page.click('#op-heat-prev');
+  await waitText(page, '#op-heat-position', 'Heat 1 · 2 из 3');
+  await page.focus('#op-round-contest');
+  await page.keyboard.press('Alt+Shift+ArrowUp');
+  assert.match(await page.textContent('#op-heat-position'), /Heat 1/);
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press('Alt+Shift+ArrowUp');
+  await waitText(page, '#op-heat-position', 'Heat 4 · 1 из 3');
+  await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'ArrowDown', altKey: true, shiftKey: true, repeat: true, bubbles: true
+  })));
+  assert.match(await page.textContent('#op-heat-position'), /Heat 4/);
+  assert.deepEqual(await get('overlay-state'), original);
+
+  await page.selectOption('#op-next-contest', 'rounds');
+  await page.click('#op-next-heats [data-heat="Heat 9"]');
+  await page.click('#op-apply-next');
+  await waitText(page, '#op-command-status', 'NEXT опубликован');
+  await page.click('[data-mode="final"]');
+  await page.fill('#op-search', 'Ada');
+  await page.keyboard.press('Alt+Shift+ArrowDown');
+  await page.click('#op-load-published-next');
+  assert.equal(await page.inputValue('#op-round-contest'), 'rounds');
+  await waitText(page, '#op-heat-position', 'Heat 9 · 3 из 3');
+  assert.deepEqual(await get('overlay-state'), original);
+  assert.equal((await get('state')).nextTitle, 'NEXT: Prelims • Heat 9');
+  await page.click('#op-heat-prev');
+  await page.click('#op-apply-round');
+  await waitText(page, '#op-current-title', 'Heat 1');
+  assert.equal((await get('state')).nextTitle, 'NEXT: Prelims • Heat 9');
+});
+
+test('preparation edits the optional queue; using it on the portrait pult does not publish', async t => {
+  const fixture = await startFixture(t, { 'round-buttons': ['Heat 4', 'Heat 1', 'Heat 9'] });
+  const { url, get } = fixture;
+  const prep = await openPage(t, url + '/#event');
+  await prep.selectOption('#event-block', 'finals:novice');
+  await prep.getByRole('button', { name: 'Добавить в очередь' }).click();
+  await prep.selectOption('#event-block', 'rounds:rounds');
+  await prep.selectOption('#event-detail', 'Heat 4');
+  await prep.getByRole('button', { name: 'Добавить в очередь' }).click();
+  await prep.selectOption('#event-block', 'special:show');
+  await prep.selectOption('#event-detail', 'Demo Crew');
+  await prep.getByRole('button', { name: 'Добавить в очередь' }).click();
+  await prep.getByRole('button', { name: 'Выше: Prelims • Heat 4' }).click();
+  await prep.click('#event-save-queue');
+  await waitText(prep, '#event-queue-status', 'Очередь сохранена');
+  await waitText(prep, '#event-readiness-results', 'OBS WebSocket не подключён');
+  assert.deepEqual((await get('event-queue')).entries.map(entry => entry.block.type), ['rounds', 'finals', 'special']);
+
+  const page = await openPage(t, url + '/operator', { width: 768, height: 1024 });
+  const original = await get('overlay-state');
+  await page.tap('#op-event-queue summary');
+  await waitText(page, '#op-queue-selected', 'Prelims • Heat 4');
+  await waitText(page, '#op-queue-next-block', 'Novice Finals');
+  assert.equal(await page.isDisabled('#op-queue-prev'), true);
+  await page.tap('#op-queue-next');
+  await waitText(page, '#op-queue-selected', 'Novice Finals');
+  await page.tap('#op-queue-prev');
+  await page.tap('#op-queue-current');
+  await waitText(page, '#op-selected-pair', 'Prelims • Heat 4');
+  await page.tap('#op-queue-next');
+  await page.tap('#op-queue-next');
+  assert.equal(await page.isDisabled('#op-queue-next'), true);
+  await page.tap('#op-queue-announcement');
+  await waitText(page, '#op-next-draft', 'Showcase · Demo Crew');
+  assert.deepEqual(await get('overlay-state'), original);
+  assert.equal((await get('state')).nextTitle, '');
+
+  await page.tap('#op-apply-next');
+  await waitText(page, '#op-next-title', 'Demo Crew');
+  await page.tap('#op-load-published-next');
+  await waitText(page, '#op-selected-pair', 'Showcase · Demo Crew');
+  assert.equal(await page.inputValue('#op-special-item'), 'Demo Crew');
+  assert.deepEqual(await get('overlay-state'), original);
+  assert.equal((await get('state')).nextTitle, 'NEXT: Showcase · Demo Crew');
+
+  assert.ok((await fetch(url + '/api/specials/show', { method: 'DELETE' })).ok);
+  await prep.click('[data-tab="event"]');
+  await waitText(prep, '#event-queue-list', 'Тип Special удалён');
+  await waitText(prep, '#event-readiness-results', 'Очередь, блок 3');
+  await prep.getByRole('button', { name: 'Удалить: show · Demo Crew' }).click();
+  await prep.click('#event-save-queue');
+  await waitText(prep, '#event-queue-status', 'Очередь сохранена');
+  assert.equal((await get('event-queue')).entries.length, 2);
+  assert.equal((await get('state')).nextTitle, 'NEXT: Showcase · Demo Crew');
+});
